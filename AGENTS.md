@@ -16,6 +16,7 @@ cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: asks for a folder on start
 cargo test                   # diff parser tests (src/diff.rs)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
+scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install)
 ```
 
 - Commit messages: no `Co-Authored-By` trailer (or any other AI attribution).
@@ -39,7 +40,8 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
 | `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`. |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
-| `assets/icon.png` | Window / Dock icon (512 px, rendered from `design/icon.svg`). |
+| `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
+| `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, ad hoc signature. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
 ## Decisions
@@ -127,6 +129,12 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
   what is visible gets drawn and jumping to a hunk is arithmetic (`row × ROW_H`).
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
   is highlighted by stripping the common prefix and suffix of each pair.
+
+### Packaging
+- **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,
+  `lipo`, `codesign`). Bundle id `dev.aftersight.app`; version from `Cargo.toml`. Signed ad hoc:
+  good for this Mac; sharing it needs a Developer ID signature + notarization (not done).
+- Opened from Finder there is no path argument, so the app asks for a folder.
 
 ## Pending / ideas
 - Watch the file system (`notify`) instead of polling.
