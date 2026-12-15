@@ -1,0 +1,100 @@
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="AfterSight logo">
+</p>
+
+<h1 align="center">AfterSight</h1>
+
+<p align="center">A fast desktop app to review the changes in a git repository, file by file.</p>
+
+---
+
+AfterSight shows which files changed in a repository and the diff of each one, with syntax
+highlighting, unified or side-by-side views, and a way to mark files as **reviewed** so you
+always know what is left to read. It is handy for going through what you (or an AI agent)
+just changed before committing.
+
+Written in Rust with [egui](https://github.com/emilk/egui). It talks to git through the `git`
+command line, so what you see is exactly what `git diff` shows.
+
+## Features
+
+- **Three scopes**: *All* (working tree vs `HEAD`), *Staged* and *Unstaged* (including
+  untracked files, shown as fully added).
+- **Unified and side-by-side views**, with the changed words highlighted inside each line.
+- **Syntax highlighting** for many languages (syntect).
+- **Reviewed marks**: mark a file as reviewed and it moves to its own section with a progress
+  bar. If the file changes again, the mark is dropped and the file is flagged as *changed
+  since review*. Marks are stored inside `.git`, so your working tree stays clean.
+- **Auto-refresh** every 2 seconds, in the background; the scroll position is kept.
+- **Fast**: git and highlighting run on background threads, diffs are cached and the
+  neighbouring files are prefetched.
+- **Keyboard driven** (see below).
+- **Themes**: AfterSight Dark and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
+  Macchiato, Mocha) and Solarized Dark and Light.
+- **Fonts and sizes**: pick any installed font for the interface and any monospaced one for
+  code; Inter and Fira Code are built in.
+
+## Requirements
+
+- `git` installed and on the `PATH`.
+- To build: a recent stable Rust toolchain (edition 2024).
+
+Tested on macOS so far; Windows and Linux should work but are not tested yet.
+
+## Usage
+
+```sh
+cargo run --release -- /path/to/repo   # open a repository (any subfolder works)
+cargo run --release                    # no path: asks for a folder on start
+```
+
+### Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `j` / `k` (or `↓` / `↑`) | Next / previous file |
+| `n` / `p` | Next / previous hunk |
+| `r` | Mark the file as reviewed (and jump to the next one to review) |
+| `v` | Toggle unified / side-by-side view |
+| `⌘P` | Filter files (`Esc` leaves the filter) |
+| `⌘R` | Refresh |
+| `⌘O` | Open another repository |
+| `⌘,` | Settings |
+
+On Windows and Linux, `⌘` is `Ctrl`.
+
+## macOS app
+
+```sh
+scripts/bundle-macos.sh              # builds target/bundle/AfterSight.app
+scripts/bundle-macos.sh --universal  # Apple Silicon + Intel
+scripts/bundle-macos.sh --install    # also copies it to /Applications
+```
+
+The bundle is signed ad hoc, which is fine for your own Mac. Sharing it with others would
+need a Developer ID signature and notarization.
+
+When opened from Finder, the app asks for a folder.
+
+## Development
+
+```sh
+cargo build
+cargo test                                          # diff parser and review marks tests
+cargo test -q time_load -- --ignored --nocapture    # times git / parsing / highlighting
+```
+
+See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind it.
+
+## Roadmap
+
+- Watch the file system instead of polling.
+- Horizontal scroll in the side-by-side view.
+- Stage / unstage from the app.
+- Test on Windows and Linux.
+
+## Credits
+
+Built-in fonts: [Inter](https://rsms.me/inter/) and
+[Fira Code](https://github.com/tonsky/FiraCode), both under the SIL Open Font License
+(see `assets/fonts/`).
