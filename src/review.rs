@@ -4,7 +4,7 @@
 //! fingerprint changes (the file was edited again, or its base in HEAD moved), the
 //! mark is dropped and the file is flagged as "changed since review".
 //!
-//! Marks are saved per repository in `<git dir>/what-ia-did/reviewed`, one
+//! Marks are saved per repository in `<git dir>/aftersight/reviewed`, one
 //! `<fingerprint hex>\t<path>` line per file.
 
 use std::collections::{HashMap, HashSet};
@@ -23,7 +23,10 @@ pub struct Reviews {
 impl Reviews {
     /// Load the marks of the repository whose `.git` directory is `git_dir`.
     pub fn load(git_dir: Option<PathBuf>) -> Self {
-        let file = git_dir.map(|d| d.join("what-ia-did").join("reviewed"));
+        if let Some(dir) = &git_dir {
+            migrate_old_dir(dir);
+        }
+        let file = git_dir.map(|d| d.join(DIR).join("reviewed"));
         let marks = file
             .as_ref()
             .and_then(|f| std::fs::read_to_string(f).ok())
@@ -85,6 +88,20 @@ impl Reviews {
     }
 }
 
+/// Folder inside `.git` where the app keeps its data.
+const DIR: &str = "aftersight";
+
+/// The app used to be called "what-ia-did": move its folder to the new name.
+fn migrate_old_dir(git_dir: &std::path::Path) {
+    let old = git_dir.join("what-ia-did");
+    let new = git_dir.join(DIR);
+    if old.is_dir() && !new.exists() {
+        if let Err(e) = std::fs::rename(&old, &new) {
+            eprintln!("could not move {} to {}: {e}", old.display(), new.display());
+        }
+    }
+}
+
 fn parse(text: &str) -> HashMap<String, u64> {
     text.lines()
         .filter_map(|line| {
@@ -134,8 +151,20 @@ mod tests {
     }
 
     #[test]
+    fn migrates_marks_from_the_old_folder() {
+        let dir = std::env::temp_dir().join(format!("aftersight-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("what-ia-did")).unwrap();
+        std::fs::write(dir.join("what-ia-did").join("reviewed"), "0000000000000abc\tsrc/x.rs\n").unwrap();
+        let loaded = Reviews::load(Some(dir.clone()));
+        assert!(loaded.is_reviewed(&entry("src/x.rs", 0xabc)));
+        assert!(dir.join(DIR).join("reviewed").exists());
+        assert!(!dir.join("what-ia-did").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn saves_and_loads() {
-        let dir = std::env::temp_dir().join(format!("what-ia-did-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("aftersight-test-{}", std::process::id()));
         let mut r = Reviews::load(Some(dir.clone()));
         r.set(&entry("src/x.rs", 0xabc), true);
         let loaded = Reviews::load(Some(dir.clone()));

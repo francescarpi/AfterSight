@@ -17,7 +17,7 @@ fn main() -> eframe::Result {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("what-ia-did")
+        .with_title("Aftersight")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([760.0, 420.0]);
     if ui::CUSTOM_TITLEBAR {
@@ -28,7 +28,7 @@ fn main() -> eframe::Result {
     }
 
     eframe::run_native(
-        "what-ia-did",
+        "aftersight",
         eframe::NativeOptions { viewport, ..Default::default() },
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial_path)))),
     )

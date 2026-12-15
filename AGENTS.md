@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Desktop app in Rust that shows the git diff of a repository: which files changed and the
+**Aftersight** (formerly "what-ia-did"; binary `aftersight`): desktop app in Rust that shows the git diff of a repository: which files changed and the
 diff of each one. Built in small iterations.
 
 ## Language
@@ -96,7 +96,7 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
   (`git diff --raw`) plus its current content (size + mtime above 16 MB). If the fingerprint
   changes, the mark is dropped and the file goes back to TO REVIEW with an amber "changed
   since review" dot. Marks of files that are no longer changed are dropped too.
-- Marks are per file, not per scope, and are saved in `<git dir>/what-ia-did/reviewed`
+- Marks are per file, not per scope, and are saved in `<git dir>/aftersight/reviewed`
   (inside `.git`, so the working tree stays clean). The "changed since review" flag is kept in
   memory only.
 

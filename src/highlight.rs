@@ -149,7 +149,7 @@ fn code_theme() -> Theme {
     ];
     let color = |hex: u32| Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 0xff };
     Theme {
-        name: Some("what-ia-did".into()),
+        name: Some("aftersight".into()),
         author: None,
         settings: ThemeSettings { foreground: Some(color(0xd6dae3)), ..Default::default() },
         scopes: RULES

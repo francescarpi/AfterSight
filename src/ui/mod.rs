@@ -68,7 +68,7 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
                         ui.label(widgets::stats_job(Some(totals), 12.0));
                     });
                 } else {
-                    ui.label(RichText::new("what-ia-did").font(theme::ui_font(14.0)).color(TEXT).strong());
+                    ui.label(RichText::new("Aftersight").font(theme::ui_font(14.0)).color(TEXT).strong());
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

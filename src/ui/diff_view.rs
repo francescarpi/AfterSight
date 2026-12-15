@@ -362,7 +362,7 @@ fn welcome(app: &mut App, ui: &mut Ui) {
         ui.add_space(18.0);
         ui.label(RichText::new("Open a git repository").font(theme::ui_font(20.0)).color(TEXT));
         ui.add_space(8.0);
-        ui.label(RichText::new("or pass its path on start:  what-ia-did <path>").font(theme::mono(12.0)).color(MUTED));
+        ui.label(RichText::new("or pass its path on start:  aftersight <path>").font(theme::mono(12.0)).color(MUTED));
         ui.add_space(20.0);
         let shortcut = format!("{}O", widgets::SHORTCUT_MOD);
         if widgets::button(ui, Some(Icon::Folder), "Open repo", Some(&shortcut), true).clicked() {
