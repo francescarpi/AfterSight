@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -81,6 +81,9 @@ pub struct App {
     /// Scroll offset per diff, restored when coming back to a file.
     scroll_memory: HashMap<DiffKey, f32>,
     pick_on_start: bool,
+    /// Folder dialog in progress: its answer arrives here (`None` = cancelled).
+    folder_pick: Option<mpsc::Receiver<Option<PathBuf>>>,
+    egui_ctx: egui::Context,
 }
 
 impl App {
@@ -111,6 +114,8 @@ impl App {
             cache: HashMap::new(),
             scroll_memory: HashMap::new(),
             pick_on_start: false,
+            folder_pick: None,
+            egui_ctx: cc.egui_ctx.clone(),
         };
         match initial_path {
             Some(path) => app.open(&path),
@@ -144,9 +149,38 @@ impl App {
         }
     }
 
+    /// Show the folder dialog without blocking the event loop.
+    ///
+    /// The blocking `rfd::FileDialog` runs a nested modal loop inside the winit
+    /// event handler; quitting while it is open makes winit abort ("tried to handle
+    /// event while another event is currently being handled"). The async dialog is
+    /// a sheet on macOS: we only wait for its answer on a helper thread.
     pub fn pick_folder(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-            self.open(&path);
+        if self.folder_pick.is_some() {
+            return;
+        }
+        let dialog = rfd::AsyncFileDialog::new().pick_folder();
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let path = pollster::block_on(dialog).map(|f| f.path().to_owned());
+            let _ = tx.send(path);
+            ctx.request_repaint();
+        });
+        self.folder_pick = Some(rx);
+    }
+
+    fn poll_folder_pick(&mut self) {
+        let Some(rx) = &self.folder_pick else { return };
+        match rx.try_recv() {
+            Ok(path) => {
+                self.folder_pick = None;
+                if let Some(path) = path {
+                    self.open(&path);
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.folder_pick = None,
         }
     }
 
@@ -495,6 +529,7 @@ impl eframe::App for App {
             self.pick_on_start = false;
             self.pick_folder();
         }
+        self.poll_folder_pick();
         self.poll_worker();
         if self.repo.is_some() && !self.status_in_flight && self.last_refresh.elapsed() >= REFRESH_EVERY {
             self.refresh();

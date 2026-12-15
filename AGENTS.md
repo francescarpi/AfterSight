@@ -51,7 +51,11 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   API uses `App::ui(&mut self, ui, frame)` and `egui::Panel::{top,left,…}.show(ui, …)`.
 - **Renderer: wgpu** (eframe's default; Metal/DX12/Vulkan). Not `glow` (OpenGL is deprecated
   on macOS).
-- **Folder dialog: `rfd`** (native on each platform).
+- **Folder dialog: `rfd`** (native on each platform), always the **async** one
+  (`AsyncFileDialog`, awaited with `pollster` on a helper thread; a sheet on macOS). The
+  blocking `FileDialog` runs a nested modal loop inside the winit event handler, and quitting
+  while it is open aborts the process (winit: "tried to handle event while another event is
+  currently being handled").
 - **Git through the `git` CLI**, not `git2`/`gix`: no native dependencies to build, and the
   output is exactly what the user sees in a terminal. Requirement: `git` installed.
 - **Syntax highlighting: `syntect` with `default-fancy`** (pure-Rust regex, no oniguruma).

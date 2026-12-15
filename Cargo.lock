@@ -139,6 +139,7 @@ name = "aftersight"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "pollster",
  "rfd",
  "syntect",
 ]
