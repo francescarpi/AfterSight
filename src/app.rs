@@ -53,6 +53,9 @@ pub struct ScrollInfo {
     pub offset: f32,
     pub viewport_h: f32,
     pub content_h: f32,
+    /// Horizontal scroll and how far it can go.
+    pub offset_x: f32,
+    pub max_x: f32,
 }
 
 pub struct App {
@@ -75,6 +78,8 @@ pub struct App {
     pub scroll: ScrollInfo,
     /// Scroll to this offset on the next frame.
     pub pending_scroll: Option<f32>,
+    /// Horizontal scroll offset to apply on the next frame (`h` / `l`).
+    pub pending_hscroll: Option<f32>,
     pub focus_filter: bool,
 
     worker: Worker,
@@ -115,6 +120,7 @@ impl App {
             reviews: Reviews::default(),
             scroll: ScrollInfo::default(),
             pending_scroll: None,
+            pending_hscroll: None,
             focus_filter: false,
             worker: Worker::spawn(cc.egui_ctx.clone()),
             cache: HashMap::new(),
@@ -482,6 +488,13 @@ impl App {
         self.fonts.update(ctx, self.settings.ui_font.as_deref(), self.settings.code_font.as_deref());
     }
 
+    /// Scrolls the diff sideways by about ten characters (`dir` is 1 or -1).
+    fn scroll_horizontally(&mut self, dir: f32) {
+        let step = theme::code_px() * 6.0;
+        let from = self.pending_hscroll.unwrap_or(self.scroll.offset_x);
+        self.pending_hscroll = Some((from + dir * step).clamp(0.0, self.scroll.max_x));
+    }
+
     // ---------- per-frame ----------
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -517,6 +530,10 @@ impl App {
                 (Key::ArrowUp, "prev-file"),
                 (Key::N, "next-hunk"),
                 (Key::P, "prev-hunk"),
+                (Key::L, "scroll-right"),
+                (Key::ArrowRight, "scroll-right"),
+                (Key::H, "scroll-left"),
+                (Key::ArrowLeft, "scroll-left"),
                 (Key::V, "toggle-view"),
                 (Key::R, "toggle-reviewed"),
             ] {
@@ -534,6 +551,8 @@ impl App {
                 "unfocus" => ctx.memory_mut(|m| m.stop_text_input()),
                 "next-file" => self.move_selection(1),
                 "prev-file" => self.move_selection(-1),
+                "scroll-right" => self.scroll_horizontally(1.0),
+                "scroll-left" => self.scroll_horizontally(-1.0),
                 "next-hunk" => self.jump_hunk(true),
                 "prev-hunk" => self.jump_hunk(false),
                 "toggle-reviewed" => {

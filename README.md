@@ -54,6 +54,7 @@ cargo run --release                    # no path: asks for a folder on start
 |---|---|
 | `j` / `k` (or `↓` / `↑`) | Next / previous file |
 | `n` / `p` | Next / previous hunk |
+| `h` / `l` (or `←` / `→`) | Scroll the diff left / right |
 | `r` | Mark the file as reviewed (and jump to the next one to review) |
 | `v` | Toggle unified / side-by-side view |
 | `⌘P` | Filter files (`Esc` leaves the filter) |
@@ -89,7 +90,6 @@ See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind
 ## Roadmap
 
 - Watch the file system instead of polling.
-- Horizontal scroll in the side-by-side view.
 - Stage / unstage from the app.
 - Test on Windows and Linux.
 

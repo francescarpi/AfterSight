@@ -65,38 +65,43 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let rows = loaded.diff.rows(split);
     let char_w = ui.painter().layout_no_wrap("0".into(), theme::code(12.5), pal().text).size().x;
 
-    let mut area = if split {
-        egui::ScrollArea::vertical()
-    } else {
-        egui::ScrollArea::both()
-    }
-    .id_salt(("diff", split))
-    .auto_shrink(false);
+    let mut area = egui::ScrollArea::both().id_salt(("diff", split)).auto_shrink(false);
     if let Some(y) = app.pending_scroll.take() {
         area = area.vertical_scroll_offset(y.max(0.0));
     }
+    if let Some(x) = app.pending_hscroll.take() {
+        area = area.horizontal_scroll_offset(x.max(0.0));
+    }
 
     let out = area.show_rows(ui, theme::row_h(), rows.len(), |ui, range| {
+        let view_w = ui.available_width();
+        let code_w = loaded.diff.max_chars as f32 * char_w + 40.0;
         let width = if split {
-            ui.available_width()
+            // Both halves share one horizontal offset: the content is as wide as the
+            // view plus whatever the longest line overflows one half's code column.
+            let code_view_w = view_w / 2.0 - num_w() - sign_w();
+            view_w + (code_w - code_view_w).max(0.0)
         } else {
-            let text_w = num_w() * 2.0 + sign_w() + loaded.diff.max_chars as f32 * char_w + 40.0;
-            ui.available_width().max(text_w)
+            view_w.max(num_w() * 2.0 + sign_w() + code_w)
         };
         for row in &rows[range] {
             let (rect, _) = ui.allocate_exact_size(vec2(width, theme::row_h()), Sense::hover());
             let painter = ui.painter();
+            // In split view the row is painted over the visible part only (gutters stay
+            // put) and just the code is shifted by the horizontal scroll.
+            let scroll_x = (painter.clip_rect().left() - rect.left()).max(0.0);
+            let visible = Rect::from_min_size(pos2(rect.left() + scroll_x, rect.top()), vec2(view_w, rect.height()));
             match *row {
                 Row::Gap => {}
-                Row::Hunk(h) => hunk_header(painter, rect, &loaded.diff, h),
+                Row::Hunk(h) => hunk_header(painter, if split { visible } else { rect }, &loaded.diff, h),
                 Row::Line(h, l) => unified_line(painter, rect, &loaded.diff.hunks[h].lines[l]),
                 Row::Pair(old, new) => {
-                    let mid = rect.center().x;
-                    let left = Rect::from_min_max(rect.min, pos2(mid, rect.max.y));
-                    let right = Rect::from_min_max(pos2(mid, rect.min.y), rect.max);
-                    split_side(painter, left, old.map(|i| loaded.diff.line(i)), true);
-                    split_side(painter, right, new.map(|i| loaded.diff.line(i)), false);
-                    painter.vline(mid, rect.y_range(), Stroke::new(1.0, pal().border));
+                    let mid = visible.center().x;
+                    let left = Rect::from_min_max(visible.min, pos2(mid, visible.max.y));
+                    let right = Rect::from_min_max(pos2(mid, visible.min.y), visible.max);
+                    split_side(painter, left, old.map(|i| loaded.diff.line(i)), true, scroll_x);
+                    split_side(painter, right, new.map(|i| loaded.diff.line(i)), false, scroll_x);
+                    painter.vline(mid, visible.y_range(), Stroke::new(1.0, pal().border));
                 }
             }
         }
@@ -105,6 +110,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         offset: out.state.clamped_offset().y,
         viewport_h: out.inner_rect.height(),
         content_h: out.content_size.y,
+        offset_x: out.state.clamped_offset().x,
+        max_x: (out.content_size.x - out.inner_rect.width()).max(0.0),
     };
 }
 
@@ -242,7 +249,8 @@ fn unified_line(painter: &Painter, rect: Rect, line: &Line) {
     code(painter, rect.left() + num_w() * 2.0 + sign_w(), cy, line);
 }
 
-fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool) {
+/// One half of a split row. `scroll_x` shifts the code left; the gutter does not move.
+fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool, scroll_x: f32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let Some(line) = line else {
         painter.rect_filled(rect, CornerRadius::ZERO, pal().tint(4));
@@ -255,7 +263,10 @@ fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool
     let n = if old_side { line.old_no } else { line.new_no };
     number(&painter, rect.left() + num_w(), cy, n, s.number);
     painter.text(pos2(rect.left() + num_w() + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::code(12.5), s.sign_color);
-    code(&painter, rect.left() + num_w() + sign_w(), cy, line);
+    let code_x = rect.left() + num_w() + sign_w();
+    let code_clip = Rect::from_min_max(pos2(code_x, rect.top()), rect.max);
+    let code_painter = painter.with_clip_rect(code_clip.intersect(painter.clip_rect()));
+    code(&code_painter, code_x - scroll_x, cy, line);
 }
 
 /// Overview of all changes; click or drag to scroll. Returns a new scroll offset.

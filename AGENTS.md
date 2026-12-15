@@ -94,8 +94,8 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
   the diff view mode (unified / side by side) and the settings below. eframe also restores the
   window size and position.
-- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `j/k` (or arrows) file, `n/p` hunk, `r`
-  reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `j/k` (or arrows) file, `n/p` hunk, `h/l` (or
+  left/right arrows) horizontal scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
 
 ### Settings (⌘, or the gear button)
 - A modal panel over the app (`ui/settings.rs`); every change applies instantly and is saved.
@@ -159,7 +159,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
   what is visible gets drawn and jumping to a hunk is arithmetic (`row × theme::row_h()`).
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
-  is highlighted by stripping the common prefix and suffix of each pair.
+  is highlighted by stripping the common prefix and suffix of each pair. Both halves share
+  one horizontal scroll: the content is widened by what the longest line overflows a half,
+  each row is painted over the visible part and only the code is shifted (the gutters stay
+  put).
 
 ### Packaging
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,
@@ -169,6 +172,5 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 
 ## Pending / ideas
 - Watch the file system (`notify`) instead of polling.
-- Horizontal scroll in the side-by-side view (long lines are clipped now).
 - Stage / unstage from the app.
 - Test on Windows and Linux (only tested on macOS so far).
