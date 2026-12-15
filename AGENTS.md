@@ -148,8 +148,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   are written for a 13 px base (`theme::ui_font`, `theme::mono` for monospaced UI text) and diff
   sizes for 12.5 px (`theme::code`); they scale to the chosen sizes. Always use these helpers.
 - **Logo: an eye** on the violet → blue gradient tile (proposal A in `design/logo-proposal-v1.png`).
-  `logo()` in `ui/mod.rs` paints it on the same 100×100 grid as `design/icon.svg`; change both
-  together and re-render `assets/icon.png`.
+  `logo()` in `ui/mod.rs` paints it flat on the same 100×100 grid as `design/icon.svg`. The
+  app icon is the macOS-style version of the same eye: squircle tile (superellipse, generated
+  path), drop shadow, light from the top, white eye with a shaded iris. Change the eye in both
+  together and re-render with `rsvg-convert -w 1024 -h 1024 design/icon.svg -o assets/icon.png`.
 - On macOS the content also covers the (transparent) title bar; the top bar leaves room for
   the traffic lights and is the window's drag area (double click maximizes). The traffic
   lights are centered in the 52 pt top bar with `Frame::set_traffic_lights_position`, called
