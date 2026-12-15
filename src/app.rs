@@ -24,6 +24,23 @@ pub enum ViewMode {
     Split,
 }
 
+impl ViewMode {
+    /// Name used in the settings saved between runs.
+    fn key(self) -> &'static str {
+        match self {
+            ViewMode::Unified => "unified",
+            ViewMode::Split => "split",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        [ViewMode::Unified, ViewMode::Split].into_iter().find(|m| m.key() == key)
+    }
+}
+
+/// Key of the diff view mode in eframe's storage.
+const VIEW_KEY: &str = "view";
+
 /// Parsed diffs kept in memory; beyond this many the cache is emptied.
 const CACHE_LIMIT: usize = 200;
 /// How many files before/after the selection are loaded in advance.
@@ -73,7 +90,11 @@ impl App {
             repo: None,
             snapshot: None,
             scope: Scope::All,
-            view: ViewMode::Unified,
+            view: cc
+                .storage
+                .and_then(|s| s.get_string(VIEW_KEY))
+                .and_then(|v| ViewMode::from_key(&v))
+                .unwrap_or(ViewMode::Unified),
             filter: String::new(),
             selected: None,
             selected_at: Instant::now(),
@@ -456,6 +477,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Called by eframe on exit (and every few seconds): settings kept between runs.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(VIEW_KEY, self.view.key().to_owned());
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if ui::CUSTOM_TITLEBAR {
             // AppKit resets the buttons on every layout, so this runs every frame.

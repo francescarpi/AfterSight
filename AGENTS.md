@@ -82,6 +82,9 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 - **Auto-refresh every 2 s** (`REFRESH_EVERY` in `app.rs`), by polling, in the background. If
   the selected file's diff did not change, it is not re-parsed and the scroll is kept.
 - If the selected file disappears, the first visible one gets selected.
+- **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
+  stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
+  the diff view mode (unified / side by side). eframe also restores the window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `j/k` (or arrows) file, `n/p` hunk, `r`
   reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
 
