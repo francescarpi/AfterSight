@@ -16,6 +16,10 @@ use crate::widgets::{self, SHORTCUT_MOD};
 /// On macOS the window content extends under the (transparent) title bar,
 /// so the top bar leaves room for the traffic lights and acts as drag area.
 pub const CUSTOM_TITLEBAR: bool = cfg!(target_os = "macos");
+/// Height of the top bar; the traffic lights are centered in it.
+pub const TOP_BAR_H: f32 = 52.0;
+/// Distance from the window's left edge to the close button.
+pub const TRAFFIC_LIGHTS_LEFT: f32 = 20.0;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     top_bar(app, ui);
@@ -29,9 +33,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 }
 
 fn top_bar(app: &mut App, ui: &mut Ui) {
-    let left = if CUSTOM_TITLEBAR { 88 } else { 16 };
+    // Leave room for the traffic lights (≈ 52 pt wide) plus the same margin on their right.
+    let left = if CUSTOM_TITLEBAR { 92 } else { 16 };
     egui::Panel::top("topbar")
-        .exact_size(52.0)
+        .exact_size(TOP_BAR_H)
         .frame(Frame::new().fill(PANEL).inner_margin(Margin { left, right: 16, top: 0, bottom: 0 }))
         .show(ui, |ui| {
             if CUSTOM_TITLEBAR {
@@ -50,12 +55,8 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
                 logo(ui, 26.0);
 
                 if let Some(root) = app.repo.clone() {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let name = root.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
-                        ui.label(RichText::new(name).font(theme::ui_font(14.0)).color(TEXT).strong());
-                        ui.label(RichText::new(tilde(&root)).font(theme::mono(11.0)).color(MUTED));
-                    });
+                    let name = root.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
+                    repo_title(ui, &name, &tilde(&root));
                     if let Some(snap) = &app.snapshot {
                         branch_pill(ui, &snap.branch);
                     }
@@ -160,6 +161,18 @@ pub fn logo(ui: &mut Ui, size: f32) {
         egui::FontId::proportional(size * 0.55),
         BG,
     );
+}
+
+/// Repository name over its path, as one block centered vertically in the bar.
+fn repo_title(ui: &mut Ui, name: &str, path: &str) {
+    let name = ui.painter().layout_no_wrap(name.to_owned(), theme::ui_font(14.0), TEXT);
+    let path = ui.painter().layout_no_wrap(path.to_owned(), theme::mono(11.0), MUTED);
+    let gap = 2.0;
+    let size = vec2(name.size().x.max(path.size().x), name.size().y + gap + path.size().y);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let name_h = name.size().y;
+    ui.painter().galley(rect.left_top(), name, TEXT);
+    ui.painter().galley(rect.left_top() + vec2(0.0, name_h + gap), path, MUTED);
 }
 
 fn branch_pill(ui: &mut Ui, branch: &str) {

@@ -456,7 +456,15 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if ui::CUSTOM_TITLEBAR {
+            // AppKit resets the buttons on every layout, so this runs every frame.
+            frame.set_traffic_lights_position(
+                ui.ctx(),
+                egui::Rangef::new(0.0, ui::TOP_BAR_H),
+                ui::TRAFFIC_LIGHTS_LEFT,
+            );
+        }
         if self.pick_on_start {
             self.pick_on_start = false;
             self.pick_folder();

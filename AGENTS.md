@@ -110,7 +110,12 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
   `theme::FONT_SCALE` scales them; to change the overall size, change only that constant (and
   `ROW_H` if code size changes a lot). Always use `theme::ui_font` / `theme::mono`.
 - On macOS the content also covers the (transparent) title bar; the top bar leaves room for
-  the traffic lights and is the window's drag area (double click maximizes).
+  the traffic lights and is the window's drag area (double click maximizes). The traffic
+  lights are centered in the 52 pt top bar with `Frame::set_traffic_lights_position`, called
+  every frame (AppKit resets them on each layout); see `TOP_BAR_H` / `TRAFFIC_LIGHTS_LEFT`.
+- In egui, `ui.vertical` inside a centered horizontal layout still sticks to the top. To
+  center a multi-line block (like the repo name over its path), allocate its exact size and
+  paint it (`repo_title` in `ui/mod.rs`).
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
   what is visible gets drawn and jumping to a hunk is arithmetic (`row × ROW_H`).
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
