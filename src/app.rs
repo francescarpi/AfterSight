@@ -9,14 +9,15 @@ use eframe::egui;
 
 use crate::diff::Row;
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
+use crate::fonts::Fonts;
 use crate::review::Reviews;
+use crate::settings::Settings;
+use crate::theme;
 use crate::ui;
 use crate::worker::{DiffKey, Event, LoadedDiff, Worker};
 
 /// How often the working tree is re-read.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
-/// Height of one diff row, in points.
-pub const ROW_H: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -81,6 +82,12 @@ pub struct App {
     /// Scroll offset per diff, restored when coming back to a file.
     scroll_memory: HashMap<DiffKey, f32>,
     pick_on_start: bool,
+    pub settings: Settings,
+    /// The settings in effect, to notice changes.
+    applied: Option<Settings>,
+    pub settings_open: bool,
+    pub settings_ui: ui::settings::SettingsUi,
+    pub fonts: Fonts,
     /// Folder dialog in progress: its answer arrives here (`None` = cancelled).
     folder_pick: Option<mpsc::Receiver<Option<PathBuf>>>,
     egui_ctx: egui::Context,
@@ -88,7 +95,6 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
-        crate::theme::apply(&cc.egui_ctx);
         let mut app = App {
             repo: None,
             snapshot: None,
@@ -114,9 +120,15 @@ impl App {
             cache: HashMap::new(),
             scroll_memory: HashMap::new(),
             pick_on_start: false,
+            settings: Settings::load(cc.storage),
+            applied: None,
+            settings_open: false,
+            settings_ui: Default::default(),
+            fonts: Fonts::new(&cc.egui_ctx),
             folder_pick: None,
             egui_ctx: cc.egui_ctx.clone(),
         };
+        app.sync_settings(&cc.egui_ctx);
         match initial_path {
             Some(path) => app.open(&path),
             None => app.pick_on_start = true,
@@ -390,7 +402,8 @@ impl App {
             self.loaded = None;
             return;
         };
-        let known = self.loaded.as_ref().map(|l| l.raw_hash);
+        // A diff highlighted with an older theme or code size is loaded again.
+        let known = self.loaded.as_ref().filter(|l| l.style == theme::style_gen()).map(|l| l.raw_hash);
         self.worker.request_diff(root, file, self.scope, known, false);
     }
 
@@ -406,7 +419,10 @@ impl App {
         let wanted: Vec<FileEntry> = (lo..=hi)
             .filter(|&j| j != i)
             .map(|j| visible[j])
-            .filter(|f| !self.cache.contains_key(&DiffKey { path: f.path.clone(), scope: self.scope }))
+            .filter(|f| {
+                let key = DiffKey { path: f.path.clone(), scope: self.scope };
+                self.cache.get(&key).is_none_or(|l| l.style != theme::style_gen())
+            })
             .cloned()
             .collect();
         for file in wanted {
@@ -427,15 +443,15 @@ impl App {
 
     /// 1-based index of the hunk at the top of the viewport.
     pub fn current_hunk(&self) -> usize {
-        let top = self.scroll.offset + ROW_H * 1.5;
-        self.hunk_rows().iter().filter(|&&r| r as f32 * ROW_H <= top).count().max(1)
+        let top = self.scroll.offset + crate::theme::row_h() * 1.5;
+        self.hunk_rows().iter().filter(|&&r| r as f32 * crate::theme::row_h() <= top).count().max(1)
     }
 
     pub fn jump_hunk(&mut self, forward: bool) {
         let rows = self.hunk_rows();
         let offset = self.scroll.offset;
         // Leave the gap row above the hunk header visible.
-        let target = |r: usize| (r.saturating_sub(1)) as f32 * ROW_H;
+        let target = |r: usize| (r.saturating_sub(1)) as f32 * crate::theme::row_h();
         let next = if forward {
             rows.iter().map(|&r| target(r)).find(|&y| y > offset + 1.0)
         } else {
@@ -444,6 +460,26 @@ impl App {
         if let Some(y) = next {
             self.pending_scroll = Some(y);
         }
+    }
+
+    // ---------- settings ----------
+
+    /// Apply the settings if they changed (theme, sizes) and keep the fonts installed.
+    fn sync_settings(&mut self, ctx: &egui::Context) {
+        if self.applied.as_ref() != Some(&self.settings) {
+            let previous = self.applied.take();
+            theme::set_theme(&self.settings.theme);
+            theme::set_sizes(self.settings.ui_size, self.settings.code_size);
+            theme::apply(ctx);
+            let restyle = previous.is_some_and(|p| p.theme != self.settings.theme || p.code_size != self.settings.code_size);
+            if restyle {
+                theme::bump_style();
+                self.show_selected();
+            }
+            self.applied = Some(self.settings.clone());
+            ctx.request_repaint();
+        }
+        self.fonts.update(ctx, self.settings.ui_font.as_deref(), self.settings.code_font.as_deref());
     }
 
     // ---------- per-frame ----------
@@ -461,6 +497,12 @@ impl App {
             }
             if i.consume_key(Modifiers::COMMAND, Key::P) {
                 actions.push("filter");
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::Comma) {
+                actions.push("settings");
+            }
+            if self.settings_open {
+                return; // the settings panel takes the keyboard
             }
             if typing {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -488,6 +530,7 @@ impl App {
                 "refresh" => self.refresh(),
                 "open" => self.pick_folder(),
                 "filter" => self.focus_filter = true,
+                "settings" => self.settings_open = !self.settings_open,
                 "unfocus" => ctx.memory_mut(|m| m.stop_text_input()),
                 "next-file" => self.move_selection(1),
                 "prev-file" => self.move_selection(-1),
@@ -514,6 +557,7 @@ impl eframe::App for App {
     /// Called by eframe on exit (and every few seconds): settings kept between runs.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(VIEW_KEY, self.view.key().to_owned());
+        self.settings.save(storage);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -539,5 +583,6 @@ impl eframe::App for App {
 
         self.handle_keys(ui.ctx());
         ui::show(self, ui);
+        self.sync_settings(ui.ctx());
     }
 }

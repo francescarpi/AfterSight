@@ -14,6 +14,8 @@ pub enum Icon {
     ChevronRight,
     Copy,
     Check,
+    Gear,
+    Close,
 }
 
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -73,6 +75,21 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ],
                 stroke,
             );
+        }
+        Icon::Gear => {
+            // Eight teeth around a ring, and the hole in the middle.
+            let ring = 6.5 * s / 24.0;
+            painter.circle_stroke(c, ring, stroke);
+            painter.circle_stroke(c, 2.6 * s / 24.0, stroke);
+            for i in 0..8 {
+                let a = TAU * i as f32 / 8.0;
+                let dir = vec2(a.cos(), a.sin());
+                painter.line_segment([c + dir * ring, c + dir * (9.5 * s / 24.0)], Stroke::new(stroke.width * 1.6, color));
+            }
+        }
+        Icon::Close => {
+            painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
+            painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
         }
         Icon::Copy => {
             let r = CornerRadius::same((s / 8.0) as u8);

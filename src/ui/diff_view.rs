@@ -5,14 +5,20 @@ use eframe::egui::{
     pos2, vec2,
 };
 
-use crate::app::{App, ROW_H, ScrollInfo, ViewMode};
+use crate::app::{App, ScrollInfo, ViewMode};
 use crate::diff::{FileDiff, Line, LineKind, Row};
 use crate::icons::{self, Icon};
 use crate::theme::{self, *};
 use crate::widgets;
 
-const NUM_W: f32 = 52.0;
-const SIGN_W: f32 = 18.0;
+/// Width of a line-number column and of the +/− column; they grow with the code size.
+fn num_w() -> f32 {
+    (52.0 * theme::code_px() / theme::DEFAULT_CODE_PX).round()
+}
+
+fn sign_w() -> f32 {
+    (18.0 * theme::code_px() / theme::DEFAULT_CODE_PX).round()
+}
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     if app.repo.is_none() {
@@ -47,7 +53,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .exact_size(14.0)
         .resizable(false)
         .show_separator_line(false)
-        .frame(Frame::new().fill(PANEL))
+        .frame(Frame::new().fill(pal().panel))
         .show(ui, |ui| {
             jump = minimap(ui, &loaded.diff, split, scroll);
         });
@@ -57,7 +63,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let loaded = app.loaded.as_ref().expect("checked above");
     let rows = loaded.diff.rows(split);
-    let char_w = ui.painter().layout_no_wrap("0".into(), theme::mono(12.5), TEXT).size().x;
+    let char_w = ui.painter().layout_no_wrap("0".into(), theme::code(12.5), pal().text).size().x;
 
     let mut area = if split {
         egui::ScrollArea::vertical()
@@ -70,15 +76,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         area = area.vertical_scroll_offset(y.max(0.0));
     }
 
-    let out = area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
+    let out = area.show_rows(ui, theme::row_h(), rows.len(), |ui, range| {
         let width = if split {
             ui.available_width()
         } else {
-            let text_w = NUM_W * 2.0 + SIGN_W + loaded.diff.max_chars as f32 * char_w + 40.0;
+            let text_w = num_w() * 2.0 + sign_w() + loaded.diff.max_chars as f32 * char_w + 40.0;
             ui.available_width().max(text_w)
         };
         for row in &rows[range] {
-            let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(width, theme::row_h()), Sense::hover());
             let painter = ui.painter();
             match *row {
                 Row::Gap => {}
@@ -90,7 +96,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     let right = Rect::from_min_max(pos2(mid, rect.min.y), rect.max);
                     split_side(painter, left, old.map(|i| loaded.diff.line(i)), true);
                     split_side(painter, right, new.map(|i| loaded.diff.line(i)), false);
-                    painter.vline(mid, rect.y_range(), Stroke::new(1.0, BORDER));
+                    painter.vline(mid, rect.y_range(), Stroke::new(1.0, pal().border));
                 }
             }
         }
@@ -110,7 +116,7 @@ fn file_header(app: &mut App, ui: &mut Ui) {
     let changed = app.reviews.changed_since_review(&file);
     egui::Panel::top("file-header")
         .exact_size(50.0)
-        .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 0)))
+        .frame(Frame::new().fill(pal().bg).inner_margin(Margin::symmetric(20, 0)))
         .show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
@@ -120,12 +126,12 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                     let dir = file.dir().trim_end_matches('/');
                     if !dir.is_empty() {
                         let crumbs = dir.replace('/', " / ");
-                        ui.label(RichText::new(format!("{crumbs} / ")).font(theme::mono(13.0)).color(MUTED));
+                        ui.label(RichText::new(format!("{crumbs} / ")).font(theme::mono(13.0)).color(pal().muted));
                     }
-                    ui.label(RichText::new(file.file_name()).font(theme::mono(13.0)).color(TEXT).strong());
+                    ui.label(RichText::new(file.file_name()).font(theme::mono(13.0)).color(pal().text).strong());
                 });
                 if let Some(orig) = &file.orig_path {
-                    ui.label(RichText::new(format!("← {orig}")).font(theme::mono(12.0)).color(MUTED));
+                    ui.label(RichText::new(format!("← {orig}")).font(theme::mono(12.0)).color(pal().muted));
                 }
                 ui.label(widgets::stats_job(file.stats(app.scope), 12.0));
                 if changed {
@@ -150,7 +156,7 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                     if hunks > 0 {
                         let word = if hunks == 1 { "hunk" } else { "hunks" };
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(MUTED));
+                        ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(pal().muted));
                     }
                 });
             });
@@ -160,11 +166,11 @@ fn file_header(app: &mut App, ui: &mut Ui) {
 /// Amber "changed since review" tag.
 fn changed_pill(ui: &mut Ui) {
     Frame::new()
-        .fill(MODIFIED.gamma_multiply(0.12))
+        .fill(pal().modified.gamma_multiply(0.12))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.label(RichText::new("Changed since review").font(theme::ui_font(11.5)).color(MODIFIED));
+            ui.label(RichText::new("Changed since review").font(theme::ui_font(11.5)).color(pal().modified));
         })
         .response
         .on_hover_text("You marked this file as reviewed, but it has changed since.");
@@ -172,21 +178,21 @@ fn changed_pill(ui: &mut Ui) {
 
 fn hunk_header(painter: &Painter, rect: Rect, diff: &FileDiff, h: usize) {
     let hunk = &diff.hunks[h];
-    painter.rect_filled(rect, CornerRadius::ZERO, HUNK_BG);
-    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, HUNK_LINE));
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, HUNK_LINE));
-    painter.text(pos2(rect.left() + NUM_W, rect.center().y), Align2::CENTER_CENTER, "⋯", theme::mono(12.0), FAINT);
-    let font = theme::mono(12.0);
+    painter.rect_filled(rect, CornerRadius::ZERO, pal().hunk_bg);
+    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal().hunk_line));
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal().hunk_line));
+    painter.text(pos2(rect.left() + num_w(), rect.center().y), Align2::CENTER_CENTER, "⋯", theme::code(12.0), pal().faint);
+    let font = theme::code(12.0);
     let header = format!("@@ −{} +{} @@", hunk.old_start, hunk.new_start);
     let r = painter.text(
-        pos2(rect.left() + NUM_W * 2.0 + SIGN_W, rect.center().y),
+        pos2(rect.left() + num_w() * 2.0 + sign_w(), rect.center().y),
         Align2::LEFT_CENTER,
         header,
         font.clone(),
-        HUNK_TEXT,
+        pal().hunk_text,
     );
     if !hunk.context.is_empty() {
-        painter.text(pos2(r.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, &hunk.context, font, MUTED);
+        painter.text(pos2(r.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, &hunk.context, font, pal().muted);
     }
 }
 
@@ -200,63 +206,63 @@ struct LineStyle {
 
 fn line_style(kind: LineKind) -> LineStyle {
     match kind {
-        LineKind::Add => LineStyle { bg: ADD_BG, gutter: ADD_GUTTER, number: ADD_NUM, sign: "+", sign_color: ADD },
-        LineKind::Del => LineStyle { bg: DEL_BG, gutter: DEL_GUTTER, number: DEL_NUM, sign: "−", sign_color: DEL },
+        LineKind::Add => LineStyle { bg: pal().add_bg, gutter: pal().add_gutter, number: pal().add_num, sign: "+", sign_color: pal().add },
+        LineKind::Del => LineStyle { bg: pal().del_bg, gutter: pal().del_gutter, number: pal().del_num, sign: "−", sign_color: pal().del },
         LineKind::Context => LineStyle {
             bg: Color32::TRANSPARENT,
             gutter: Color32::TRANSPARENT,
-            number: FAINT,
+            number: pal().faint,
             sign: "",
-            sign_color: FAINT,
+            sign_color: pal().faint,
         },
     }
 }
 
 fn number(painter: &Painter, right_x: f32, cy: f32, n: Option<u32>, color: Color32) {
     if let Some(n) = n {
-        painter.text(pos2(right_x - 12.0, cy), Align2::RIGHT_CENTER, n.to_string(), theme::mono(12.0), color);
+        painter.text(pos2(right_x - 12.0, cy), Align2::RIGHT_CENTER, n.to_string(), theme::code(12.0), color);
     }
 }
 
 fn code(painter: &Painter, x: f32, cy: f32, line: &Line) {
     let galley = painter.layout_job(line.job.clone());
     let y = cy - galley.size().y / 2.0;
-    painter.galley(pos2(x, y), galley, TEXT);
+    painter.galley(pos2(x, y), galley, pal().text);
 }
 
 fn unified_line(painter: &Painter, rect: Rect, line: &Line) {
     let s = line_style(line.kind);
     let cy = rect.center().y;
     painter.rect_filled(rect, CornerRadius::ZERO, s.bg);
-    let gutter = Rect::from_min_size(rect.min, vec2(NUM_W * 2.0, rect.height()));
+    let gutter = Rect::from_min_size(rect.min, vec2(num_w() * 2.0, rect.height()));
     painter.rect_filled(gutter, CornerRadius::ZERO, s.gutter);
-    number(painter, rect.left() + NUM_W, cy, line.old_no, s.number);
-    number(painter, rect.left() + NUM_W * 2.0, cy, line.new_no, s.number);
-    painter.text(pos2(rect.left() + NUM_W * 2.0 + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::mono(12.5), s.sign_color);
-    code(painter, rect.left() + NUM_W * 2.0 + SIGN_W, cy, line);
+    number(painter, rect.left() + num_w(), cy, line.old_no, s.number);
+    number(painter, rect.left() + num_w() * 2.0, cy, line.new_no, s.number);
+    painter.text(pos2(rect.left() + num_w() * 2.0 + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::code(12.5), s.sign_color);
+    code(painter, rect.left() + num_w() * 2.0 + sign_w(), cy, line);
 }
 
 fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let Some(line) = line else {
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(4));
+        painter.rect_filled(rect, CornerRadius::ZERO, pal().tint(4));
         return;
     };
     let s = line_style(line.kind);
     let cy = rect.center().y;
     painter.rect_filled(rect, CornerRadius::ZERO, s.bg);
-    painter.rect_filled(Rect::from_min_size(rect.min, vec2(NUM_W, rect.height())), CornerRadius::ZERO, s.gutter);
+    painter.rect_filled(Rect::from_min_size(rect.min, vec2(num_w(), rect.height())), CornerRadius::ZERO, s.gutter);
     let n = if old_side { line.old_no } else { line.new_no };
-    number(&painter, rect.left() + NUM_W, cy, n, s.number);
-    painter.text(pos2(rect.left() + NUM_W + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::mono(12.5), s.sign_color);
-    code(&painter, rect.left() + NUM_W + SIGN_W, cy, line);
+    number(&painter, rect.left() + num_w(), cy, n, s.number);
+    painter.text(pos2(rect.left() + num_w() + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::code(12.5), s.sign_color);
+    code(&painter, rect.left() + num_w() + sign_w(), cy, line);
 }
 
 /// Overview of all changes; click or drag to scroll. Returns a new scroll offset.
 fn minimap(ui: &mut Ui, diff: &FileDiff, split: bool, scroll: ScrollInfo) -> Option<f32> {
     let rect = ui.max_rect();
     let painter = ui.painter();
-    painter.vline(rect.left(), rect.y_range(), Stroke::new(1.0, BORDER));
+    painter.vline(rect.left(), rect.y_range(), Stroke::new(1.0, pal().border));
     let rows = diff.rows(split);
     if rows.is_empty() {
         return None;
@@ -297,14 +303,14 @@ fn minimap(ui: &mut Ui, diff: &FileDiff, split: bool, scroll: ScrollInfo) -> Opt
         match (del, add) {
             (true, true) => {
                 let (l, r) = full.split_left_right_at_fraction(0.5);
-                painter.rect_filled(l, radius, DEL.gamma_multiply(0.8));
-                painter.rect_filled(r, radius, ADD.gamma_multiply(0.8));
+                painter.rect_filled(l, radius, pal().del.gamma_multiply(0.8));
+                painter.rect_filled(r, radius, pal().add.gamma_multiply(0.8));
             }
             (true, false) => {
-                painter.rect_filled(full, radius, DEL.gamma_multiply(0.8));
+                painter.rect_filled(full, radius, pal().del.gamma_multiply(0.8));
             }
             _ => {
-                painter.rect_filled(full, radius, ADD.gamma_multiply(0.8));
+                painter.rect_filled(full, radius, pal().add.gamma_multiply(0.8));
             }
         }
     }
@@ -314,9 +320,9 @@ fn minimap(ui: &mut Ui, diff: &FileDiff, split: bool, scroll: ScrollInfo) -> Opt
         let top = rect.top() + scroll.offset / scroll.content_h * rect.height();
         let h = scroll.viewport_h / scroll.content_h * rect.height();
         let view = Rect::from_x_y_ranges(rect.x_range(), top..=top + h);
-        painter.rect_filled(view, CornerRadius::ZERO, Color32::from_white_alpha(10));
-        painter.hline(view.x_range(), view.top(), Stroke::new(1.0, Color32::from_white_alpha(22)));
-        painter.hline(view.x_range(), view.bottom(), Stroke::new(1.0, Color32::from_white_alpha(22)));
+        painter.rect_filled(view, CornerRadius::ZERO, pal().tint(10));
+        painter.hline(view.x_range(), view.top(), Stroke::new(1.0, pal().tint(22)));
+        painter.hline(view.x_range(), view.bottom(), Stroke::new(1.0, pal().tint(22)));
     }
 
     let resp = ui.interact(rect, ui.scope_id().with("minimap"), Sense::click_and_drag());
@@ -338,7 +344,7 @@ fn loading(app: &App, ui: &mut Ui) {
     }
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.45).max(20.0));
-        ui.label(RichText::new("Loading…").color(MUTED));
+        ui.label(RichText::new("Loading…").color(pal().muted));
     });
 }
 
@@ -346,12 +352,12 @@ fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.38).max(20.0));
         let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-        ui.painter().rect(r, CornerRadius::same(12), PANEL, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), icon, MUTED);
+        ui.painter().rect(r, CornerRadius::same(12), pal().panel, Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
+        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), icon, pal().muted);
         ui.add_space(14.0);
-        ui.label(RichText::new(title).font(theme::ui_font(15.0)).color(TEXT));
+        ui.label(RichText::new(title).font(theme::ui_font(15.0)).color(pal().text));
         ui.add_space(6.0);
-        ui.label(RichText::new(subtitle).color(MUTED));
+        ui.label(RichText::new(subtitle).color(pal().muted));
     });
 }
 
@@ -360,9 +366,9 @@ fn welcome(app: &mut App, ui: &mut Ui) {
         ui.add_space((ui.available_height() * 0.32).max(20.0));
         super::logo(ui, 56.0);
         ui.add_space(18.0);
-        ui.label(RichText::new("Open a git repository").font(theme::ui_font(20.0)).color(TEXT));
+        ui.label(RichText::new("Open a git repository").font(theme::ui_font(20.0)).color(pal().text));
         ui.add_space(8.0);
-        ui.label(RichText::new("or pass its path on start:  aftersight <path>").font(theme::mono(12.0)).color(MUTED));
+        ui.label(RichText::new("or pass its path on start:  aftersight <path>").font(theme::mono(12.0)).color(pal().muted));
         ui.add_space(20.0);
         let shortcut = format!("{}O", widgets::SHORTCUT_MOD);
         if widgets::button(ui, Some(Icon::Folder), "Open repo", Some(&shortcut), true).clicked() {

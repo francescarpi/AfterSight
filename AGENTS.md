@@ -36,10 +36,12 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `src/review.rs` | "Reviewed" marks: fingerprints, invalidation and persistence. Has tests. |
 | `src/diff.rs` | Unified diff parser → hunks, lines, changed words and rows for the unified / side-by-side views. Has tests. |
 | `src/highlight.rs` | Syntax highlighting with syntect and our own theme. |
-| `src/theme.rs` | Color palette, fonts and egui style. |
+| `src/theme.rs` | Themes (one `Palette` each, with syntax colors), font sizes and egui style. |
+| `src/settings.rs` | User settings (theme, fonts, sizes) and their persistence. |
+| `src/fonts.rs` | Built-in fonts plus installed ones (listed with `fontdb`), installed in egui. |
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
-| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`. |
-| `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
+| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `settings.rs` (⌘, panel). |
+| `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
 | `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, ad hoc signature. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
@@ -90,9 +92,31 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - If the selected file disappears, the first visible one gets selected.
 - **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
-  the diff view mode (unified / side by side). eframe also restores the window size and position.
-- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `j/k` (or arrows) file, `n/p` hunk, `r`
+  the diff view mode (unified / side by side) and the settings below. eframe also restores the
+  window size and position.
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `j/k` (or arrows) file, `n/p` hunk, `r`
   reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
+
+### Settings (⌘, or the gear button)
+- A modal panel over the app (`ui/settings.rs`); every change applies instantly and is saved.
+  The font list opens inside the panel (not a floating popup) so Esc and clicks stay simple:
+  Esc closes the list first, then the panel. While it is open the plain-key shortcuts are off.
+- **Themes**: AfterSight Dark (default) and Light, Dracula, Nord, Solarized Dark and Light.
+  Each is a `Palette` in `theme.rs` written as base colors; the tinted ones (added/deleted
+  backgrounds, hunk header…) are derived, with stronger tints on light themes.
+- The palette and sizes are process-wide atomics read with `pal()`, `ui_font()`, `mono()`,
+  `code()` and `row_h()`, so the highlighting thread uses them too. Never hard-code a color:
+  add it to `Palette`. `pal().tint(a)` is a faint overlay (white on dark, black on light).
+- Highlighted diffs bake colors and code size in. `theme::style_gen()` is bumped when either
+  changes; diffs highlighted with an older generation are loaded again when shown (the
+  cache is not cleared, so the old one stays on screen until the new one arrives).
+- **Fonts**: any installed font (only monospaced ones for code), listed in the background
+  with `fontdb`; a font file is read only when chosen or drawn in the list. Inter / Fira Code
+  stay as defaults and as fallbacks behind the chosen font. Fonts egui cannot draw are
+  skipped (`fonts::usable`: some report 0 units per em, which makes egui panic). Until the
+  list is ready (a moment after start) a chosen system font shows as the built-in one.
+- **Sizes**: interface and code separately, 10–22 px in 0.5 steps. Code size also scales
+  the row height and the gutter widths.
 
 ### Reviewed files
 - Every changed file can be marked as **reviewed**: `r`, the "Reviewed" button in the file
@@ -111,14 +135,15 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   memory only.
 
 ### Visual design
-- Reference: `design/ui-proposal-v1.png`. Dark theme, violet accent `#a78bfa`, green/red for
-  added/deleted, amber for modified, blue for untracked. All colors live in `theme.rs`.
+- Reference: `design/ui-proposal-v1.png`. Default theme: dark, violet accent `#a78bfa`,
+  green/red for added/deleted, amber for modified, blue for untracked. All colors live in
+  `theme.rs`. The logo keeps its own violet → blue on every theme.
 - **Typography: Inter (UI) + Fira Code (code)**, embedded in the binary so the app looks the
   same on every platform. Chosen by comparing real screenshots of the app with SF Pro/Mono,
   Inter + JetBrains Mono, Geist and IBM Plex. Fira Code shows ligatures (`->` as `→`).
-- **Sizes**: 14 px UI / 13.5 px code. In code, sizes are written for a 13 px base and
-  `theme::FONT_SCALE` scales them; to change the overall size, change only that constant (and
-  `ROW_H` if code size changes a lot). Always use `theme::ui_font` / `theme::mono`.
+- **Sizes**: 14 px UI / 13.5 px code by default (changeable in the settings). In code, UI sizes
+  are written for a 13 px base (`theme::ui_font`, `theme::mono` for monospaced UI text) and diff
+  sizes for 12.5 px (`theme::code`); they scale to the chosen sizes. Always use these helpers.
 - **Logo: an eye** on the violet → blue gradient tile (proposal A in `design/logo-proposal-v1.png`).
   `logo()` in `ui/mod.rs` paints it on the same 100×100 grid as `design/icon.svg`; change both
   together and re-render `assets/icon.png`.
@@ -130,7 +155,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   center a multi-line block (like the repo name over its path), allocate its exact size and
   paint it (`repo_title` in `ui/mod.rs`).
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
-  what is visible gets drawn and jumping to a hunk is arithmetic (`row × ROW_H`).
+  what is visible gets drawn and jumping to a hunk is arithmetic (`row × theme::row_h()`).
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
   is highlighted by stripping the common prefix and suffix of each pair.
 

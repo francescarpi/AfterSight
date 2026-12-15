@@ -1,6 +1,12 @@
-//! Colors, fonts and egui style.
+//! Colors (one palette per theme), font sizes and egui style.
+//!
+//! The current palette and sizes are process-wide (atomics), so drawing code and the
+//! highlighting thread read them with `pal()`, `ui_font()`, `mono()` and `code()`.
+//! Changing them is done from the settings (`App::apply_settings`).
 
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+use eframe::egui::{self, Color32, CornerRadius, Stroke, FontId};
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
@@ -10,133 +16,431 @@ pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied_const(r, g, b, a)
 }
 
-pub const BG: Color32 = rgb(0x0d, 0x0f, 0x14);
-pub const PANEL: Color32 = rgb(0x12, 0x15, 0x1c);
-pub const PANEL_2: Color32 = rgb(0x17, 0x1b, 0x24);
-pub const SELECTED: Color32 = rgb(0x1e, 0x23, 0x30);
-pub const SEG_ON: Color32 = rgb(0x26, 0x2c, 0x3b);
-pub const BORDER: Color32 = rgb(0x22, 0x28, 0x37);
-pub const TEXT: Color32 = rgb(0xd6, 0xda, 0xe3);
-pub const MUTED: Color32 = rgb(0x7b, 0x83, 0x96);
-pub const FAINT: Color32 = rgb(0x4b, 0x52, 0x63);
-pub const ACCENT: Color32 = rgb(0xa7, 0x8b, 0xfa);
-pub const ACCENT_2: Color32 = rgb(0x60, 0xa5, 0xfa);
-pub const ON_ACCENT: Color32 = rgb(0x14, 0x10, 0x1f);
+const fn hex(c: u32) -> Color32 {
+    rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
 
-pub const ADD: Color32 = rgb(0x4a, 0xde, 0x80);
-pub const DEL: Color32 = rgb(0xf8, 0x71, 0x71);
-pub const MODIFIED: Color32 = rgb(0xfb, 0xbf, 0x24);
-pub const UNTRACKED: Color32 = rgb(0x60, 0xa5, 0xfa);
+const fn hexa(c: u32, a: u8) -> Color32 {
+    rgba((c >> 16) as u8, (c >> 8) as u8, c as u8, a)
+}
 
-pub const ADD_BG: Color32 = rgba(0x4a, 0xde, 0x80, 26);
-pub const ADD_GUTTER: Color32 = rgba(0x4a, 0xde, 0x80, 16);
-pub const ADD_EMPH: Color32 = rgba(0x4a, 0xde, 0x80, 72);
-pub const ADD_NUM: Color32 = rgba(0x4a, 0xde, 0x80, 140);
-pub const DEL_BG: Color32 = rgba(0xf8, 0x71, 0x71, 26);
-pub const DEL_GUTTER: Color32 = rgba(0xf8, 0x71, 0x71, 16);
-pub const DEL_EMPH: Color32 = rgba(0xf8, 0x71, 0x71, 76);
-pub const DEL_NUM: Color32 = rgba(0xf8, 0x71, 0x71, 140);
-pub const HUNK_BG: Color32 = rgba(0xa7, 0x8b, 0xfa, 18);
-pub const HUNK_LINE: Color32 = rgba(0xa7, 0x8b, 0xfa, 30);
-pub const HUNK_TEXT: Color32 = rgb(0x9d, 0x93, 0xc9);
+/// Colors for syntax highlighting.
+#[derive(Clone, Copy)]
+pub struct Syntax {
+    pub comment: Color32,
+    pub string: Color32,
+    pub number: Color32,
+    pub keyword: Color32,
+    pub operator: Color32,
+    pub type_: Color32,
+    pub function: Color32,
+    pub macro_: Color32,
+    pub attribute: Color32,
+    pub tag: Color32,
+}
+
+pub struct Palette {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub dark: bool,
+
+    pub bg: Color32,
+    pub panel: Color32,
+    pub panel_2: Color32,
+    pub selected: Color32,
+    pub seg_on: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub faint: Color32,
+    pub accent: Color32,
+    pub on_accent: Color32,
+
+    pub add: Color32,
+    pub del: Color32,
+    pub modified: Color32,
+    pub untracked: Color32,
+
+    pub add_bg: Color32,
+    pub add_gutter: Color32,
+    pub add_emph: Color32,
+    pub add_num: Color32,
+    pub del_bg: Color32,
+    pub del_gutter: Color32,
+    pub del_emph: Color32,
+    pub del_num: Color32,
+    pub hunk_bg: Color32,
+    pub hunk_line: Color32,
+    pub hunk_text: Color32,
+    /// Empty cells of the +/− bars and the progress track.
+    pub stat_empty: Color32,
+
+    pub syntax: Syntax,
+}
+
+impl Palette {
+    /// A faint overlay: white on dark themes, black on light ones.
+    pub fn tint(&self, alpha: u8) -> Color32 {
+        if self.dark { Color32::from_white_alpha(alpha) } else { Color32::from_black_alpha(alpha.saturating_mul(2)) }
+    }
+}
+
+/// The colors a theme is written with; the tinted variants are derived from them.
+struct Base {
+    id: &'static str,
+    name: &'static str,
+    dark: bool,
+    bg: u32,
+    panel: u32,
+    panel_2: u32,
+    selected: u32,
+    seg_on: u32,
+    border: u32,
+    text: u32,
+    muted: u32,
+    faint: u32,
+    accent: u32,
+    on_accent: u32,
+    add: u32,
+    del: u32,
+    modified: u32,
+    untracked: u32,
+    hunk_text: u32,
+    stat_empty: u32,
+    /// comment, string, number, keyword, operator, type, function, macro, attribute, tag
+    syntax: [u32; 10],
+}
+
+const fn palette(b: Base) -> Palette {
+    // Light backgrounds need stronger tints to show the same contrast.
+    let (bg, gutter, emph, num, hunk_bg, hunk_line) = if b.dark { (26, 16, 74, 140, 18, 30) } else { (36, 26, 84, 210, 22, 48) };
+    let s = b.syntax;
+    Palette {
+        id: b.id,
+        name: b.name,
+        dark: b.dark,
+        bg: hex(b.bg),
+        panel: hex(b.panel),
+        panel_2: hex(b.panel_2),
+        selected: hex(b.selected),
+        seg_on: hex(b.seg_on),
+        border: hex(b.border),
+        text: hex(b.text),
+        muted: hex(b.muted),
+        faint: hex(b.faint),
+        accent: hex(b.accent),
+        on_accent: hex(b.on_accent),
+        add: hex(b.add),
+        del: hex(b.del),
+        modified: hex(b.modified),
+        untracked: hex(b.untracked),
+        add_bg: hexa(b.add, bg),
+        add_gutter: hexa(b.add, gutter),
+        add_emph: hexa(b.add, emph),
+        add_num: hexa(b.add, num),
+        del_bg: hexa(b.del, bg),
+        del_gutter: hexa(b.del, gutter),
+        del_emph: hexa(b.del, emph),
+        del_num: hexa(b.del, num),
+        hunk_bg: hexa(b.accent, hunk_bg),
+        hunk_line: hexa(b.accent, hunk_line),
+        hunk_text: hex(b.hunk_text),
+        stat_empty: hex(b.stat_empty),
+        syntax: Syntax {
+            comment: hex(s[0]),
+            string: hex(s[1]),
+            number: hex(s[2]),
+            keyword: hex(s[3]),
+            operator: hex(s[4]),
+            type_: hex(s[5]),
+            function: hex(s[6]),
+            macro_: hex(s[7]),
+            attribute: hex(s[8]),
+            tag: hex(s[9]),
+        },
+    }
+}
+
+const SOLARIZED_SYNTAX: [u32; 10] =
+    [0x586e75, 0x2aa198, 0xd33682, 0x859900, 0x6c71c4, 0xb58900, 0x268bd2, 0xcb4b16, 0x6c71c4, 0x268bd2];
+
+/// Every theme, in the order the settings show them. The first one is the default.
+pub static PALETTES: [Palette; 6] = [
+    palette(Base {
+        id: "aftersight-dark",
+        name: "AfterSight Dark",
+        dark: true,
+        bg: 0x0d0f14,
+        panel: 0x12151c,
+        panel_2: 0x171b24,
+        selected: 0x1e2330,
+        seg_on: 0x262c3b,
+        border: 0x222837,
+        text: 0xd6dae3,
+        muted: 0x7b8396,
+        faint: 0x4b5263,
+        accent: 0xa78bfa,
+        on_accent: 0x14101f,
+        add: 0x4ade80,
+        del: 0xf87171,
+        modified: 0xfbbf24,
+        untracked: 0x60a5fa,
+        hunk_text: 0x9d93c9,
+        stat_empty: 0x2a3040,
+        syntax: [0x636b80, 0xc3e88d, 0xf78c6c, 0xc792ea, 0x89ddff, 0x82aaff, 0xffcb6b, 0x89ddff, 0x8a93a8, 0xf07178],
+    }),
+    palette(Base {
+        id: "aftersight-light",
+        name: "AfterSight Light",
+        dark: false,
+        bg: 0xffffff,
+        panel: 0xf6f7f9,
+        panel_2: 0xeef0f4,
+        selected: 0xe9e5fb,
+        seg_on: 0xffffff,
+        border: 0xdde1e8,
+        text: 0x1f2430,
+        muted: 0x667085,
+        faint: 0x9aa1b0,
+        accent: 0x7c3aed,
+        on_accent: 0xffffff,
+        add: 0x16a34a,
+        del: 0xdc2626,
+        modified: 0xd97706,
+        untracked: 0x2563eb,
+        hunk_text: 0x6d5bd0,
+        stat_empty: 0xdde1e8,
+        syntax: [0x6e7781, 0x0a3069, 0x0550ae, 0xcf222e, 0x0550ae, 0x953800, 0x8250df, 0x0550ae, 0x6e7781, 0x116329],
+    }),
+    palette(Base {
+        id: "dracula",
+        name: "Dracula",
+        dark: true,
+        bg: 0x282a36,
+        panel: 0x21222c,
+        panel_2: 0x2e303e,
+        selected: 0x44475a,
+        seg_on: 0x44475a,
+        border: 0x383a4a,
+        text: 0xf8f8f2,
+        muted: 0x9aa0c0,
+        faint: 0x6272a4,
+        accent: 0xbd93f9,
+        on_accent: 0x282a36,
+        add: 0x50fa7b,
+        del: 0xff5555,
+        modified: 0xf1fa8c,
+        untracked: 0x8be9fd,
+        hunk_text: 0xa991e6,
+        stat_empty: 0x44475a,
+        syntax: [0x6272a4, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0xff79c6, 0x8be9fd, 0x50fa7b, 0x8be9fd, 0xffb86c, 0xff79c6],
+    }),
+    palette(Base {
+        id: "nord",
+        name: "Nord",
+        dark: true,
+        bg: 0x2e3440,
+        panel: 0x292e39,
+        panel_2: 0x343b48,
+        selected: 0x434c5e,
+        seg_on: 0x434c5e,
+        border: 0x3b4252,
+        text: 0xeceff4,
+        muted: 0x9aa5b9,
+        faint: 0x616e88,
+        accent: 0x88c0d0,
+        on_accent: 0x2e3440,
+        add: 0xa3be8c,
+        del: 0xbf616a,
+        modified: 0xebcb8b,
+        untracked: 0x81a1c1,
+        hunk_text: 0x8fbcbb,
+        stat_empty: 0x434c5e,
+        syntax: [0x616e88, 0xa3be8c, 0xb48ead, 0x81a1c1, 0x81a1c1, 0x8fbcbb, 0x88c0d0, 0x5e81ac, 0xd08770, 0x81a1c1],
+    }),
+    palette(Base {
+        id: "solarized-dark",
+        name: "Solarized Dark",
+        dark: true,
+        bg: 0x002b36,
+        panel: 0x01313d,
+        panel_2: 0x073642,
+        selected: 0x0b4150,
+        seg_on: 0x0e4a5a,
+        border: 0x0e3f4b,
+        text: 0x93a1a1,
+        muted: 0x6f8489,
+        faint: 0x4f656c,
+        accent: 0x6c71c4,
+        on_accent: 0xfdf6e3,
+        add: 0x859900,
+        del: 0xdc322f,
+        modified: 0xb58900,
+        untracked: 0x268bd2,
+        hunk_text: 0x8a8fd6,
+        stat_empty: 0x0e4a5a,
+        syntax: SOLARIZED_SYNTAX,
+    }),
+    palette(Base {
+        id: "solarized-light",
+        name: "Solarized Light",
+        dark: false,
+        bg: 0xfdf6e3,
+        panel: 0xeee8d5,
+        panel_2: 0xe8e1cc,
+        selected: 0xe2dbc4,
+        seg_on: 0xfdf6e3,
+        border: 0xddd6c1,
+        text: 0x3b4f56,
+        muted: 0x657b83,
+        faint: 0x93a1a1,
+        accent: 0x6c71c4,
+        on_accent: 0xfdf6e3,
+        add: 0x859900,
+        del: 0xdc322f,
+        modified: 0xb58900,
+        untracked: 0x268bd2,
+        hunk_text: 0x6c71c4,
+        stat_empty: 0xddd6c1,
+        syntax: SOLARIZED_SYNTAX,
+    }),
+];
+
+static THEME: AtomicUsize = AtomicUsize::new(0);
+/// Bumped when anything baked into highlighted diffs changes (colors, code size).
+static STYLE_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn style_gen() -> u64 {
+    STYLE_GEN.load(Relaxed)
+}
+
+/// Mark every highlighted diff as stale (they are highlighted again when shown).
+pub fn bump_style() {
+    STYLE_GEN.fetch_add(1, Relaxed);
+}
+
+/// The current palette.
+pub fn pal() -> &'static Palette {
+    &PALETTES[THEME.load(Relaxed)]
+}
+
+/// Switch theme by id; unknown ids are ignored. Returns true if it changed.
+pub fn set_theme(id: &str) -> bool {
+    let Some(i) = PALETTES.iter().position(|p| p.id == id) else { return false };
+    THEME.swap(i, Relaxed) != i
+}
+
+// ---------- sizes ----------
+
+pub const DEFAULT_UI_PX: f32 = 14.0;
+pub const DEFAULT_CODE_PX: f32 = 13.5;
+pub const SIZE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=22.0;
+
+static UI_PX: AtomicU32 = AtomicU32::new(DEFAULT_UI_PX.to_bits());
+static CODE_PX: AtomicU32 = AtomicU32::new(DEFAULT_CODE_PX.to_bits());
+
+pub fn ui_px() -> f32 {
+    f32::from_bits(UI_PX.load(Relaxed))
+}
+
+pub fn code_px() -> f32 {
+    f32::from_bits(CODE_PX.load(Relaxed))
+}
+
+pub fn set_sizes(ui: f32, code: f32) {
+    UI_PX.store(ui.clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end()).to_bits(), Relaxed);
+    CODE_PX.store(code.clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end()).to_bits(), Relaxed);
+}
+
+/// Font sizes in the code are written for a 13 px interface: this scales them to the
+/// chosen interface size.
+pub fn ui_font(size: f32) -> FontId {
+    FontId::proportional(size * ui_px() / 13.0)
+}
+
+/// Monospaced text in the interface (paths, counts, shortcuts): follows the interface size.
+pub fn mono(size: f32) -> FontId {
+    FontId::monospace(size * ui_px() / 13.0)
+}
+
+/// Diff content: sizes are written for 12.5 px and follow the code size.
+pub fn code(size: f32) -> FontId {
+    FontId::monospace(size * code_px() / 12.5)
+}
+
+/// Height of one diff row, in points; grows with the code size.
+pub fn row_h() -> f32 {
+    (22.0 * code_px() / DEFAULT_CODE_PX).round().max(16.0)
+}
 
 pub const RADIUS: u8 = 7;
-
-/// Every font size in the code is written for a 13 px base; this scales them all
-/// (13 → 14 px for the UI, 12.5 → 13.5 px for code).
-pub const FONT_SCALE: f32 = 14.0 / 13.0;
-
-pub fn mono(size: f32) -> FontId {
-    FontId::monospace(size * FONT_SCALE)
-}
-
-pub fn ui_font(size: f32) -> FontId {
-    FontId::proportional(size * FONT_SCALE)
-}
 
 /// Color and tinted background for a status badge.
 pub fn status_colors(kind: crate::git::Kind) -> (Color32, Color32) {
     use crate::git::Kind;
+    let p = pal();
     let c = match kind {
-        Kind::Modified | Kind::Renamed => MODIFIED,
-        Kind::Added => ADD,
-        Kind::Deleted => DEL,
-        Kind::Untracked => UNTRACKED,
+        Kind::Modified | Kind::Renamed => p.modified,
+        Kind::Added => p.add,
+        Kind::Deleted => p.del,
+        Kind::Untracked => p.untracked,
     };
-    (c, c.gamma_multiply(0.14))
+    (c, c.gamma_multiply(if p.dark { 0.14 } else { 0.16 }))
 }
 
+/// Apply the current palette and sizes to egui's style.
 pub fn apply(ctx: &egui::Context) {
-    install_fonts(ctx);
-    ctx.set_theme(egui::Theme::Dark);
-
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = PANEL;
-    v.window_fill = PANEL_2;
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.extreme_bg_color = BG;
-    v.faint_bg_color = PANEL_2;
-    v.override_text_color = Some(TEXT);
-    v.hyperlink_color = ACCENT;
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
-    v.error_fg_color = DEL;
-    v.warn_fg_color = MODIFIED;
+    let p = pal();
+    let (theme, mut v) = if p.dark {
+        (egui::Theme::Dark, egui::Visuals::dark())
+    } else {
+        (egui::Theme::Light, egui::Visuals::light())
+    };
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel_2;
+    v.window_stroke = Stroke::new(1.0, p.border);
+    v.extreme_bg_color = p.bg;
+    v.faint_bg_color = p.panel_2;
+    v.override_text_color = Some(p.text);
+    v.hyperlink_color = p.accent;
+    v.selection.bg_fill = p.accent.gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0, p.accent);
+    v.error_fg_color = p.del;
+    v.warn_fg_color = p.modified;
+    v.text_cursor.stroke = Stroke::new(2.0, p.accent);
 
     let r = CornerRadius::same(RADIUS);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = PANEL;
-    w.noninteractive.weak_bg_fill = PANEL;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.noninteractive.bg_fill = p.panel;
+    w.noninteractive.weak_bg_fill = p.panel;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
     for (wv, fill) in [
-        (&mut w.inactive, PANEL_2),
-        (&mut w.hovered, SEG_ON),
-        (&mut w.active, SEG_ON),
-        (&mut w.open, SEG_ON),
+        (&mut w.inactive, p.panel_2),
+        (&mut w.hovered, p.seg_on),
+        (&mut w.active, p.seg_on),
+        (&mut w.open, p.seg_on),
     ] {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
-        wv.bg_stroke = Stroke::new(1.0, BORDER);
+        wv.bg_stroke = Stroke::new(1.0, p.border);
         wv.corner_radius = r;
         wv.expansion = 0.0;
     }
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    w.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    w.active.fg_stroke = Stroke::new(1.0, TEXT);
-    w.hovered.bg_stroke = Stroke::new(1.0, FAINT);
-    ctx.set_visuals_of(egui::Theme::Dark, v);
+    w.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    w.hovered.fg_stroke = Stroke::new(1.0, p.text);
+    w.active.fg_stroke = Stroke::new(1.0, p.text);
+    w.hovered.bg_stroke = Stroke::new(1.0, p.faint);
+    ctx.set_visuals_of(theme, v);
+    ctx.set_theme(theme);
 
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 0.0);
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.scroll.bar_width = 8.0;
         style.spacing.scroll.floating = true;
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, ui_font(13.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, ui_font(12.5));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Monospace, mono(12.5));
+        style.text_styles.insert(egui::TextStyle::Body, ui_font(13.0));
+        style.text_styles.insert(egui::TextStyle::Button, ui_font(12.5));
+        style.text_styles.insert(egui::TextStyle::Monospace, mono(12.5));
     });
-}
-
-/// Inter for the UI and Fira Code for code, bundled so the app looks the same on
-/// every platform. egui's own fonts stay as fallback for glyphs they lack.
-fn install_fonts(ctx: &egui::Context) {
-    static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
-    static FIRA_CODE: &[u8] = include_bytes!("../assets/fonts/FiraCode-Variable.ttf");
-
-    let mut fonts = FontDefinitions::default();
-    for (family, name, bytes) in [
-        (FontFamily::Proportional, "Inter", INTER),
-        (FontFamily::Monospace, "Fira Code", FIRA_CODE),
-    ] {
-        fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes).into());
-        fonts.families.entry(family).or_default().insert(0, name.to_owned());
-    }
-    ctx.set_fonts(fonts);
 }

@@ -1,6 +1,7 @@
 //! Drawing: top bar, status bar, and the layout that holds sidebar and diff.
 
 mod diff_view;
+pub mod settings;
 mod sidebar;
 
 use eframe::egui::{
@@ -28,8 +29,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         sidebar::show(app, ui);
     }
     egui::CentralPanel::no_frame()
-        .frame(Frame::new().fill(BG))
+        .frame(Frame::new().fill(pal().bg))
         .show(ui, |ui| diff_view::show(app, ui));
+    if app.settings_open {
+        settings::show(app, ui.ctx());
+    }
 }
 
 fn top_bar(app: &mut App, ui: &mut Ui) {
@@ -37,7 +41,7 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
     let left = if CUSTOM_TITLEBAR { 92 } else { 16 };
     egui::Panel::top("topbar")
         .exact_size(TOP_BAR_H)
-        .frame(Frame::new().fill(PANEL).inner_margin(Margin { left, right: 16, top: 0, bottom: 0 }))
+        .frame(Frame::new().fill(pal().panel).inner_margin(Margin { left, right: 16, top: 0, bottom: 0 }))
         .show(ui, |ui| {
             if CUSTOM_TITLEBAR {
                 let bg = ui.interact(ui.max_rect(), ui.scope_id().with("drag"), Sense::click_and_drag());
@@ -64,17 +68,21 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
                         let word = if n == 1 { "file" } else { "files" };
-                        ui.label(RichText::new(format!("{n} {word}")).font(theme::mono(12.0)).color(MUTED));
+                        ui.label(RichText::new(format!("{n} {word}")).font(theme::mono(12.0)).color(pal().muted));
                         ui.label(widgets::stats_job(Some(totals), 12.0));
                     });
                 } else {
-                    ui.label(RichText::new("AfterSight").font(theme::ui_font(14.0)).color(TEXT).strong());
+                    ui.label(RichText::new("AfterSight").font(theme::ui_font(14.0)).color(pal().text).strong());
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if widgets::button(ui, Some(Icon::Folder), "Open repo", None, true).clicked() {
                         app.pick_folder();
+                    }
+                    let tip = format!("Settings ({SHORTCUT_MOD},)");
+                    if widgets::icon_button(ui, Icon::Gear, &tip, true).clicked() {
+                        app.settings_open = true;
                     }
                     if app.repo.is_some() {
                         let shortcut = format!("{SHORTCUT_MOD}R");
@@ -95,32 +103,32 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
 fn status_bar(app: &mut App, ui: &mut Ui) {
     egui::Panel::bottom("statusbar")
         .exact_size(28.0)
-        .frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(16, 0)))
+        .frame(Frame::new().fill(pal().panel).inner_margin(Margin::symmetric(16, 0)))
         .show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 let small = |t: String, c: Color32| RichText::new(t).font(theme::ui_font(11.5)).color(c);
                 if let Some(err) = &app.error {
-                    status_dot(ui, DEL);
-                    ui.label(small(err.lines().next().unwrap_or_default().to_string(), DEL)).on_hover_text(err);
+                    status_dot(ui, pal().del);
+                    ui.label(small(err.lines().next().unwrap_or_default().to_string(), pal().del)).on_hover_text(err);
                 } else if app.repo.is_some() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        status_dot(ui, ADD);
-                        ui.label(small("Watching for changes".into(), MUTED));
+                        status_dot(ui, pal().add);
+                        ui.label(small("Watching for changes".into(), pal().muted));
                     });
                     let secs = app.last_refresh.elapsed().as_secs();
                     let ago = if secs == 0 { "just now".to_string() } else { format!("{secs} s ago") };
-                    ui.label(small(format!("Updated {ago}"), MUTED));
+                    ui.label(small(format!("Updated {ago}"), pal().muted));
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(small(
                         "j / k  file · n / p  hunk · r  reviewed · v  view".into(),
-                        MUTED,
+                        pal().muted,
                     ));
                     if let Some(l) = &app.loaded {
-                        ui.label(small(l.language.clone(), MUTED));
+                        ui.label(small(l.language.clone(), pal().muted));
                     }
                 });
             });
@@ -139,10 +147,12 @@ pub fn logo(ui: &mut Ui, size: f32) {
     // Diagonal accent gradient (top-left violet → bottom-right blue).
     let mut mesh = egui::Mesh::default();
     let r = rect;
-    let mid = ACCENT.lerp_to_gamma(ACCENT_2, 0.5);
-    mesh.colored_vertex(r.left_top(), ACCENT);
+    // The logo keeps its own colors on every theme (same as the app icon).
+    let (violet, blue) = (theme::rgb(0xa7, 0x8b, 0xfa), theme::rgb(0x60, 0xa5, 0xfa));
+    let mid = violet.lerp_to_gamma(blue, 0.5);
+    mesh.colored_vertex(r.left_top(), violet);
     mesh.colored_vertex(r.right_top(), mid);
-    mesh.colored_vertex(r.right_bottom(), ACCENT_2);
+    mesh.colored_vertex(r.right_bottom(), blue);
     mesh.colored_vertex(r.left_bottom(), mid);
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
@@ -151,7 +161,7 @@ pub fn logo(ui: &mut Ui, size: f32) {
     painter.rect_stroke(
         rect.expand(2.0),
         CornerRadius::same((size * 0.27 + 2.0) as u8),
-        Stroke::new(4.5, PANEL),
+        Stroke::new(4.5, pal().panel),
         egui::StrokeKind::Middle,
     );
     // The eye: an almond made of two quadratic curves, and a round pupil.
@@ -166,34 +176,36 @@ pub fn logo(ui: &mut Ui, size: f32) {
     };
     let (left, right) = (p(16.0, 50.0), p(84.0, 50.0));
     let outline: Vec<_> = quad(left, p(50.0, 18.0), right).chain(quad(right, p(50.0, 82.0), left)).collect();
-    painter.add(egui::Shape::closed_line(outline, Stroke::new(size * 0.075, BG)));
-    painter.circle_filled(rect.center(), size * 0.12, BG);
+    // The eye keeps the logo's own dark ink on every theme.
+    let ink = theme::rgb(0x0d, 0x0f, 0x14);
+    painter.add(egui::Shape::closed_line(outline, Stroke::new(size * 0.075, ink)));
+    painter.circle_filled(rect.center(), size * 0.12, ink);
 }
 
 /// Repository name over its path, as one block centered vertically in the bar.
 fn repo_title(ui: &mut Ui, name: &str, path: &str) {
-    let name = ui.painter().layout_no_wrap(name.to_owned(), theme::ui_font(14.0), TEXT);
-    let path = ui.painter().layout_no_wrap(path.to_owned(), theme::mono(11.0), MUTED);
+    let name = ui.painter().layout_no_wrap(name.to_owned(), theme::ui_font(14.0), pal().text);
+    let path = ui.painter().layout_no_wrap(path.to_owned(), theme::mono(11.0), pal().muted);
     let gap = 2.0;
     let size = vec2(name.size().x.max(path.size().x), name.size().y + gap + path.size().y);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let name_h = name.size().y;
-    ui.painter().galley(rect.left_top(), name, TEXT);
-    ui.painter().galley(rect.left_top() + vec2(0.0, name_h + gap), path, MUTED);
+    ui.painter().galley(rect.left_top(), name, pal().text);
+    ui.painter().galley(rect.left_top() + vec2(0.0, name_h + gap), path, pal().muted);
 }
 
 fn branch_pill(ui: &mut Ui, branch: &str) {
     Frame::new()
-        .fill(PANEL_2)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(pal().panel_2)
+        .stroke(Stroke::new(1.0, pal().border))
         .corner_radius(CornerRadius::same(13))
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.5, ACCENT);
-                ui.label(RichText::new(branch).font(theme::mono(12.0)).color(TEXT));
+                ui.painter().circle_filled(rect.center(), 3.5, pal().accent);
+                ui.label(RichText::new(branch).font(theme::mono(12.0)).color(pal().text));
             });
         });
 }

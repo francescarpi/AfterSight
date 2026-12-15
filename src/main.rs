@@ -1,9 +1,11 @@
 mod app;
 mod diff;
+mod fonts;
 mod git;
 mod highlight;
 mod icons;
 mod review;
+mod settings;
 mod theme;
 mod ui;
 mod widgets;

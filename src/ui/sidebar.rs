@@ -41,7 +41,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .resizable(true)
         .default_size(320.0)
         .size_range(240.0..=600.0)
-        .frame(Frame::new().fill(PANEL))
+        .frame(Frame::new().fill(pal().panel))
         .show(ui, |ui| {
             header(app, ui);
             footer(app, ui);
@@ -54,17 +54,17 @@ fn header(app: &mut App, ui: &mut Ui) {
         .frame(Frame::new().inner_margin(Margin { left: 14, right: 14, top: 14, bottom: 10 }))
         .show(ui, |ui| {
             Frame::new()
-                .fill(BG)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(pal().bg)
+                .stroke(Stroke::new(1.0, pal().border))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
-                        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Icon::Search, FAINT);
+                        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Icon::Search, pal().faint);
                         let edit = egui::TextEdit::singleline(&mut app.filter)
                             .frame(Frame::NONE)
-                            .hint_text(RichText::new("Filter files…").color(FAINT))
+                            .hint_text(RichText::new("Filter files…").color(pal().faint))
                             .font(theme::ui_font(13.0))
                             .desired_width(ui.available_width() - 40.0);
                         let resp = ui.add(edit);
@@ -103,21 +103,21 @@ fn tab(ui: &mut Ui, label: &str, count: usize, on: bool) -> egui::Response {
     job.append(
         label,
         0.0,
-        TextFormat { font_id: theme::ui_font(12.5), color: if on { TEXT } else { MUTED }, ..Default::default() },
+        TextFormat { font_id: theme::ui_font(12.5), color: if on { pal().text } else { pal().muted }, ..Default::default() },
     );
     job.append(
         &count.to_string(),
         5.0,
-        TextFormat { font_id: theme::mono(11.0), color: FAINT, ..Default::default() },
+        TextFormat { font_id: theme::mono(11.0), color: pal().faint, ..Default::default() },
     );
     let galley = ui.painter().layout_job(job);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(18.0, 10.0), Sense::click());
     if on {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), PANEL_2);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), pal().panel_2);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), PANEL_2.gamma_multiply(0.6));
+        ui.painter().rect_filled(rect, CornerRadius::same(6), pal().panel_2.gamma_multiply(0.6));
     }
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, TEXT);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal().text);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -126,14 +126,14 @@ fn review_progress(ui: &mut Ui, done: usize, total: usize) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 23.0), Sense::hover());
     let painter = ui.painter();
     let label = if done == total { "All reviewed".to_string() } else { format!("{done} of {total} reviewed") };
-    painter.text(rect.left_top(), Align2::LEFT_TOP, label, theme::ui_font(11.5), MUTED);
+    painter.text(rect.left_top(), Align2::LEFT_TOP, label, theme::ui_font(11.5), pal().muted);
     let pct = format!("{}%", done * 100 / total);
-    painter.text(rect.right_top(), Align2::RIGHT_TOP, pct, theme::mono(11.0), if done == total { ADD } else { FAINT });
+    painter.text(rect.right_top(), Align2::RIGHT_TOP, pct, theme::mono(11.0), if done == total { pal().add } else { pal().faint });
     let track = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom());
-    painter.rect_filled(track, CornerRadius::same(2), rgb(0x2a, 0x30, 0x40));
+    painter.rect_filled(track, CornerRadius::same(2), pal().stat_empty);
     if done > 0 {
         let fill = Rect::from_min_size(track.min, vec2(track.width() * done as f32 / total as f32, track.height()));
-        painter.rect_filled(fill, CornerRadius::same(2), ADD);
+        painter.rect_filled(fill, CornerRadius::same(2), pal().add);
     }
 }
 
@@ -143,11 +143,11 @@ fn footer(app: &App, ui: &mut Ui) {
         .frame(Frame::new().inner_margin(Margin::symmetric(14, 12)))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new("LAST COMMIT").font(theme::ui_font(10.5)).color(FAINT));
+            ui.label(RichText::new("LAST COMMIT").font(theme::ui_font(10.5)).color(pal().faint));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(&head.hash).font(theme::mono(11.0)).color(ACCENT));
-                ui.add(egui::Label::new(RichText::new(&head.subject).color(TEXT)).wrap_mode(TextWrapMode::Truncate))
+                ui.label(RichText::new(&head.hash).font(theme::mono(11.0)).color(pal().accent));
+                ui.add(egui::Label::new(RichText::new(&head.subject).color(pal().text)).wrap_mode(TextWrapMode::Truncate))
                     .on_hover_text(&head.subject);
             });
         });
@@ -203,7 +203,7 @@ fn tree(app: &mut App, ui: &mut Ui) {
     // Separator under the tabs.
     let top = ui.max_rect().top();
     ui.painter()
-        .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, BORDER));
+        .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, pal().border));
 
     let rows = build_rows(app);
     let mut clicked_file = None;
@@ -216,7 +216,7 @@ fn tree(app: &mut App, ui: &mut Ui) {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
                 let msg = if app.filter.is_empty() { "No changes here" } else { "Nothing matches the filter" };
-                ui.label(RichText::new(msg).color(MUTED));
+                ui.label(RichText::new(msg).color(pal().muted));
             });
         }
         for row in &rows {
@@ -263,7 +263,7 @@ fn section_row(ui: &mut Ui, reviewed: bool, count: usize, collapsed: bool) -> eg
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let inner = rect.shrink2(vec2(16.0, 0.0));
     let painter = ui.painter();
-    let color = if resp.hovered() { TEXT } else { MUTED };
+    let color = if resp.hovered() { pal().text } else { pal().muted };
     let icon = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
     icons::paint(painter, Rect::from_center_size(pos2(inner.left() + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
     let title = if reviewed { "REVIEWED" } else { "TO REVIEW" };
@@ -279,7 +279,7 @@ fn section_row(ui: &mut Ui, reviewed: bool, count: usize, collapsed: bool) -> eg
         Align2::LEFT_CENTER,
         count.to_string(),
         theme::mono(10.5),
-        if reviewed { ADD.gamma_multiply(0.8) } else { FAINT },
+        if reviewed { pal().add.gamma_multiply(0.8) } else { pal().faint },
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -293,14 +293,14 @@ fn all_reviewed_row(ui: &mut Ui) {
         Align2::LEFT_CENTER,
         "All files reviewed",
         theme::ui_font(12.5),
-        MUTED,
+        pal().muted,
     );
 }
 
 fn folder_row(ui: &mut Ui, dir: &str, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let inner = rect.shrink2(vec2(16.0, 0.0));
-    let color = if resp.hovered() { TEXT } else { MUTED };
+    let color = if resp.hovered() { pal().text } else { pal().muted };
     let icon = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
     let x = inner.left() + 14.0;
     icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
@@ -312,13 +312,13 @@ fn folder_row(ui: &mut Ui, dir: &str, collapsed: bool) -> egui::Response {
 fn paint_check(painter: &egui::Painter, center: egui::Pos2, reviewed: bool, hovered: bool) {
     let r = 7.5;
     if reviewed {
-        painter.circle_filled(center, r, if hovered { ADD.gamma_multiply(0.85) } else { ADD });
-        icons::paint(painter, Rect::from_center_size(center, vec2(11.0, 11.0)), Icon::Check, BG);
+        painter.circle_filled(center, r, if hovered { pal().add.gamma_multiply(0.85) } else { pal().add });
+        icons::paint(painter, Rect::from_center_size(center, vec2(11.0, 11.0)), Icon::Check, pal().bg);
     } else {
-        let color = if hovered { MUTED } else { FAINT };
+        let color = if hovered { pal().muted } else { pal().faint };
         painter.circle_stroke(center, r - 0.5, Stroke::new(1.3, color));
         if hovered {
-            icons::paint(painter, Rect::from_center_size(center, vec2(10.0, 10.0)), Icon::Check, MUTED);
+            icons::paint(painter, Rect::from_center_size(center, vec2(10.0, 10.0)), Icon::Check, pal().muted);
         }
     }
 }
@@ -341,11 +341,11 @@ fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, boo
 
     let painter = ui.painter();
     if selected {
-        painter.rect_filled(inner, CornerRadius::same(7), SELECTED);
+        painter.rect_filled(inner, CornerRadius::same(7), pal().selected);
         let bar = Rect::from_min_size(pos2(inner.left(), inner.top() + 7.0), vec2(3.0, inner.height() - 14.0));
-        painter.rect_filled(bar, CornerRadius::same(2), ACCENT);
+        painter.rect_filled(bar, CornerRadius::same(2), pal().accent);
     } else if resp.hovered() || check.hovered() {
-        painter.rect_filled(inner, CornerRadius::same(7), PANEL_2);
+        painter.rect_filled(inner, CornerRadius::same(7), pal().panel_2);
     }
     paint_check(painter, check_center, file.reviewed, check.hovered());
 
@@ -355,7 +355,7 @@ fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, boo
     let badge_rect = Rect::from_center_size(pos2(x0 + 9.0, cy), vec2(18.0, 18.0));
     widgets::paint_badge(painter, badge_rect, file.kind);
     if file.reviewed {
-        painter.rect_filled(badge_rect, CornerRadius::same(5), PANEL.gamma_multiply(0.5));
+        painter.rect_filled(badge_rect, CornerRadius::same(5), pal().panel.gamma_multiply(0.5));
     }
 
     // Right side: "+a −d" and the bar, left of the check box.
@@ -365,7 +365,7 @@ fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, boo
     widgets::paint_stat_bar(painter, pos2(bar_x, cy), file.stats);
     let stats_x = bar_x - 8.0 - stats_galley.size().x;
     let stats_size = stats_galley.size();
-    painter.galley(pos2(stats_x, cy - stats_size.y / 2.0), stats_galley, dim(TEXT));
+    painter.galley(pos2(stats_x, cy - stats_size.y / 2.0), stats_galley, dim(pal().text));
 
     // File name, truncated with an ellipsis.
     let name_x = x0 + 28.0;
@@ -374,8 +374,8 @@ fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, boo
         file.name.clone(),
         TextFormat {
             font_id: theme::ui_font(13.0),
-            color: if deleted || file.reviewed { MUTED } else { TEXT },
-            strikethrough: if deleted { Stroke::new(1.0, FAINT) } else { Stroke::NONE },
+            color: if deleted || file.reviewed { pal().muted } else { pal().text },
+            strikethrough: if deleted { Stroke::new(1.0, pal().faint) } else { Stroke::NONE },
             ..Default::default()
         },
     );
@@ -388,12 +388,12 @@ fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, boo
     };
     let galley = painter.layout_job(job);
     let size = galley.size();
-    painter.galley(pos2(name_x, cy - size.y / 2.0), galley, TEXT);
+    painter.galley(pos2(name_x, cy - size.y / 2.0), galley, pal().text);
 
     let mut resp = resp;
     if file.changed {
         let dot = pos2(name_x + size.x + 9.0, cy);
-        painter.circle_filled(dot, 3.5, MODIFIED);
+        painter.circle_filled(dot, 3.5, pal().modified);
         resp = resp.on_hover_text("Changed since you reviewed it");
     }
     (resp.on_hover_cursor(egui::CursorIcon::PointingHand), check.clicked())

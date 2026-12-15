@@ -32,6 +32,8 @@ pub struct LoadedDiff {
     pub raw_hash: u64,
     pub diff: FileDiff,
     pub language: String,
+    /// `theme::style_gen()` when it was highlighted.
+    pub style: u64,
 }
 
 pub enum Event {
@@ -146,6 +148,7 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
                     // Identical to what the UI already shows: nothing to send.
                     continue;
                 } else {
+                    let style = crate::theme::style_gen();
                     let mut parsed = diff::parse(&raw);
                     highlighter.highlight(&mut parsed, &key.path);
                     let loaded = LoadedDiff {
@@ -153,6 +156,7 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
                         key: key.clone(),
                         raw_hash,
                         diff: parsed,
+                        style,
                     };
                     Event::Diff { root, key, result: Ok(Arc::new(loaded)) }
                 }

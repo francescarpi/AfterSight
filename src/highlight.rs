@@ -18,12 +18,11 @@ const MAX_HIGHLIGHT_LINES: usize = 5_000;
 
 pub struct Highlighter {
     syntaxes: SyntaxSet,
-    theme: Theme,
 }
 
 impl Highlighter {
     pub fn new() -> Self {
-        Self { syntaxes: SyntaxSet::load_defaults_newlines(), theme: code_theme() }
+        Self { syntaxes: SyntaxSet::load_defaults_newlines() }
     }
 
     fn syntax_for(&self, path: &str) -> &SyntaxReference {
@@ -42,15 +41,18 @@ impl Highlighter {
 
     /// Fill `line.job` for every line in the diff.
     pub fn highlight(&self, diff: &mut FileDiff, path: &str) {
-        let font = theme::mono(12.5);
+        let font = theme::code(12.5);
         let plain = diff.line_count() > MAX_HIGHLIGHT_LINES;
         let syntax = self.syntax_for(path);
+        // Built from the current palette on every call (cheap), so a theme change
+        // only needs the diffs to be highlighted again.
+        let code_theme = code_theme();
 
         for hunk in &mut diff.hunks {
             // Highlight the old and new sides separately so multi-line constructs
             // (strings, comments) keep their state on each side.
-            let mut old_side = HighlightLines::new(syntax, &self.theme);
-            let mut new_side = HighlightLines::new(syntax, &self.theme);
+            let mut old_side = HighlightLines::new(syntax, &code_theme);
+            let mut new_side = HighlightLines::new(syntax, &code_theme);
             for line in &mut hunk.lines {
                 let text = format!("{}\n", line.text);
                 let ranges = if plain {
@@ -65,8 +67,8 @@ impl Highlighter {
                     new.or(old).unwrap_or_default()
                 };
                 let emph_bg = match line.kind {
-                    LineKind::Add => theme::ADD_EMPH,
-                    LineKind::Del => theme::DEL_EMPH,
+                    LineKind::Add => theme::pal().add_emph,
+                    LineKind::Del => theme::pal().del_emph,
                     LineKind::Context => Color32::TRANSPARENT,
                 };
                 line.job = build_job(&line.text, &ranges, line.emph.clone(), emph_bg, &font);
@@ -99,7 +101,7 @@ fn build_job(
 
     // Without highlighting, treat the whole line as one span.
     let spans: Vec<(Color32, &str)> = if spans.is_empty() {
-        vec![(theme::TEXT, text)]
+        vec![(theme::pal().text, text)]
     } else {
         spans.iter().map(|(s, t)| (to_color32(s), *t)).collect()
     };
@@ -128,35 +130,37 @@ fn build_job(
     job
 }
 
-/// Our own palette (the one in design/ui-proposal-v1.png) as a syntect theme.
+/// The current palette's syntax colors as a syntect theme.
 fn code_theme() -> Theme {
-    const RULES: &[(&str, u32)] = &[
-        ("comment, punctuation.definition.comment", 0x636b80),
-        ("string, punctuation.definition.string", 0xc3e88d),
-        ("constant.numeric, constant.character", 0xf78c6c),
-        ("constant.language, variable.language", 0xc792ea),
-        ("keyword, storage, keyword.operator.word", 0xc792ea),
-        ("keyword.operator, punctuation.accessor", 0x89ddff),
-        ("entity.name.type, entity.name.struct, entity.name.enum, entity.name.class, entity.name.trait, support.type, support.class, entity.other.inherited-class", 0x82aaff),
-        ("entity.name.function, support.function, variable.function, meta.function-call.identifier", 0xffcb6b),
-        ("entity.name.macro, support.macro, meta.macro", 0x89ddff),
-        ("meta.annotation, meta.attribute, punctuation.definition.annotation", 0x8a93a8),
-        ("entity.name.tag", 0xf07178),
-        ("entity.other.attribute-name, support.type.property-name", 0xffcb6b),
-        ("markup.heading, entity.name.section", 0x82aaff),
-        ("markup.inserted", 0x4ade80),
-        ("markup.deleted", 0xf87171),
+    let p = theme::pal();
+    let c = &p.syntax;
+    let rules: [(&str, Color32); 15] = [
+        ("comment, punctuation.definition.comment", c.comment),
+        ("string, punctuation.definition.string", c.string),
+        ("constant.numeric, constant.character", c.number),
+        ("constant.language, variable.language", c.keyword),
+        ("keyword, storage, keyword.operator.word", c.keyword),
+        ("keyword.operator, punctuation.accessor", c.operator),
+        ("entity.name.type, entity.name.struct, entity.name.enum, entity.name.class, entity.name.trait, support.type, support.class, entity.other.inherited-class", c.type_),
+        ("entity.name.function, support.function, variable.function, meta.function-call.identifier", c.function),
+        ("entity.name.macro, support.macro, meta.macro", c.macro_),
+        ("meta.annotation, meta.attribute, punctuation.definition.annotation", c.attribute),
+        ("entity.name.tag", c.tag),
+        ("entity.other.attribute-name, support.type.property-name", c.function),
+        ("markup.heading, entity.name.section", c.type_),
+        ("markup.inserted", p.add),
+        ("markup.deleted", p.del),
     ];
-    let color = |hex: u32| Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 0xff };
+    let color = |c: Color32| Color { r: c.r(), g: c.g(), b: c.b(), a: 0xff };
     Theme {
-        name: Some("aftersight".into()),
+        name: Some(p.id.into()),
         author: None,
-        settings: ThemeSettings { foreground: Some(color(0xd6dae3)), ..Default::default() },
-        scopes: RULES
+        settings: ThemeSettings { foreground: Some(color(p.text)), ..Default::default() },
+        scopes: rules
             .iter()
-            .map(|(scope, hex)| ThemeItem {
+            .map(|(scope, c)| ThemeItem {
                 scope: ScopeSelectors::from_str(scope).expect("valid scope selector"),
-                style: StyleModifier { foreground: Some(color(*hex)), background: None, font_style: None },
+                style: StyleModifier { foreground: Some(color(*c)), background: None, font_style: None },
             })
             .collect(),
     }
