@@ -147,8 +147,8 @@ fn footer(app: &App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new(&head.hash).font(theme::mono(11.0)).color(pal().accent));
-                ui.add(egui::Label::new(RichText::new(&head.subject).color(pal().text)).wrap_mode(TextWrapMode::Truncate))
-                    .on_hover_text(&head.subject);
+                // A truncated label already shows the full text on hover when it is cut off.
+                ui.add(egui::Label::new(RichText::new(&head.subject).color(pal().text)).wrap_mode(TextWrapMode::Truncate));
             });
         });
 }
