@@ -1,6 +1,6 @@
 # AGENTS.md
 
-**Aftersight** (formerly "what-ia-did"; binary `aftersight`): desktop app in Rust that shows the git diff of a repository: which files changed and the
+**AfterSight** (formerly "what-ia-did"; binary `aftersight`): desktop app in Rust that shows the git diff of a repository: which files changed and the
 diff of each one. Built in small iterations.
 
 ## Language
@@ -38,7 +38,8 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 | `src/theme.rs` | Color palette, fonts and egui style. |
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
 | `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`. |
-| `design/` | Visual reference (`ui-proposal-v1.png` and its HTML source). |
+| `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
+| `assets/icon.png` | Window / Dock icon (512 px, rendered from `design/icon.svg`). |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
 ## Decisions
@@ -109,6 +110,9 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 - **Sizes**: 14 px UI / 13.5 px code. In code, sizes are written for a 13 px base and
   `theme::FONT_SCALE` scales them; to change the overall size, change only that constant (and
   `ROW_H` if code size changes a lot). Always use `theme::ui_font` / `theme::mono`.
+- **Logo: an eye** on the violet → blue gradient tile (proposal A in `design/logo-proposal-v1.png`).
+  `logo()` in `ui/mod.rs` paints it on the same 100×100 grid as `design/icon.svg`; change both
+  together and re-render `assets/icon.png`.
 - On macOS the content also covers the (transparent) title bar; the top bar leaves room for
   the traffic lights and is the window's drag area (double click maximizes). The traffic
   lights are centered in the 52 pt top bar with `Frame::set_traffic_lights_position`, called

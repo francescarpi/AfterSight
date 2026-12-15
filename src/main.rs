@@ -17,9 +17,10 @@ fn main() -> eframe::Result {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Aftersight")
+        .with_title("AfterSight")
         .with_inner_size([1440.0, 900.0])
-        .with_min_inner_size([760.0, 420.0]);
+        .with_min_inner_size([760.0, 420.0])
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("valid icon png"));
     if ui::CUSTOM_TITLEBAR {
         viewport = viewport
             .with_fullsize_content_view(true)

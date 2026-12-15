@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0d0f14; --panel: #12151c; --panel-2: #171b24; --border: #222837;
+    --text: #d6dae3; --muted: #7b8396; --accent: #a78bfa; --accent-2: #60a5fa;
+    --add: #4ade80; --del: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; background: #05060a; }
+  body { font-family: "Inter", -apple-system, system-ui, sans-serif; color: var(--text); padding: 56px 64px; }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+  h1 small { color: var(--muted); font-weight: 400; font-size: 15px; margin-left: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; margin-top: 40px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 28px 24px 22px; display: flex; flex-direction: column; align-items: center; }
+  .big { width: 168px; height: 168px; }
+  .label { margin-top: 22px; font-size: 18px; font-weight: 600; }
+  .label b { color: var(--accent); margin-right: 8px; }
+  .desc { margin-top: 8px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.5; min-height: 58px; }
+  .bar { margin-top: 18px; width: 100%; height: 52px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; gap: 12px; padding: 0 14px; }
+  .bar .tl { display: flex; gap: 7px; } .bar .tl i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .bar svg { width: 26px; height: 26px; flex: none; }
+  .bar .t { line-height: 1.15; } .bar .t div { font-size: 14px; } .bar .t small { font-family: "Fira Code", Menlo, monospace; font-size: 11px; color: var(--muted); }
+  .sizes { margin-top: 14px; display: flex; align-items: end; gap: 14px; }
+  .sizes svg:nth-child(1) { width: 64px; height: 64px; } .sizes svg:nth-child(2) { width: 32px; height: 32px; } .sizes svg:nth-child(3) { width: 16px; height: 16px; }
+  .current { margin-top: 30px; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px; }
+  .current svg { width: 26px; height: 26px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#60a5fa"/></linearGradient>
+    <clipPath id="tile"><rect width="100" height="100" rx="26"/></clipPath>
+
+    <!-- A · Eye: plain eye, the name read literally. -->
+    <symbol id="A" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="26" fill="url(#g)"/>
+      <path d="M16 50 Q50 18 84 50 Q50 82 16 50 Z" fill="none" stroke="#0d0f14" stroke-width="7.5" stroke-linejoin="round"/>
+      <circle cx="50" cy="50" r="12" fill="#0d0f14"/>
+    </symbol>
+
+    <!-- B · Look back: an eye inside a counter-clockwise "rewind" arc. -->
+    <symbol id="B" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="26" fill="url(#g)"/>
+      <path d="M27 31 A28 28 0 1 1 22 56" fill="none" stroke="#0d0f14" stroke-width="7" stroke-linecap="round"/>
+      <path d="M15 22 L27 31 L14 38" fill="none" stroke="#0d0f14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="50" cy="50" r="10" fill="#0d0f14"/>
+    </symbol>
+
+    <!-- C · Diff eye: dark tile, gradient eye, pupil split into added / deleted. -->
+    <symbol id="C" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="26" fill="#171b24"/>
+      <rect x="1.5" y="1.5" width="97" height="97" rx="24.5" fill="none" stroke="#2c3344" stroke-width="3"/>
+      <path d="M14 50 Q50 16 86 50 Q50 84 14 50 Z" fill="none" stroke="url(#g)" stroke-width="7.5" stroke-linejoin="round"/>
+      <path d="M36 50 A14 14 0 0 1 64 50 Z" fill="#4ade80"/>
+      <path d="M36 50 A14 14 0 0 0 64 50 Z" fill="#f87171"/>
+    </symbol>
+
+    <!-- D · A + check: the letter A whose crossbar is a "reviewed" check mark. -->
+    <symbol id="D" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="26" fill="url(#g)"/>
+      <path d="M24 80 L50 20 L76 80" fill="none" stroke="#0d0f14" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M36 60 L46 69 L66 49" fill="none" stroke="#0d0f14" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- current -->
+    <symbol id="cur" viewBox="0 0 100 100">
+      <rect width="100" height="100" rx="26" fill="url(#g)"/>
+      <text x="50" y="70" text-anchor="middle" font-size="56" font-family="Inter, sans-serif" fill="#0d0f14">Δ</text>
+    </symbol>
+  </defs>
+</svg>
+
+<h1>AfterSight — icon proposals<small>pick one; it replaces the Δ tile in the top bar and becomes the app icon</small></h1>
+
+<div class="grid" id="grid"></div>
+<div class="current">Current: <svg><use href="#cur"/></svg></div>
+
+<script>
+  const items = [
+    ["A", "Eye", "The name read literally: a calm eye on the accent gradient. Simple and legible at any size."],
+    ["B", "Look back", "An eye inside a rewind arrow: looking back at what was done — the <i>after</i> in AfterSight."],
+    ["C", "Diff eye", "Dark tile, gradient eye, pupil split into added (green) and deleted (red). The most \"git\"."],
+    ["D", "A + check", "A monogram whose crossbar is the \"reviewed\" check. Ties the name to the review workflow."],
+  ];
+  document.getElementById("grid").innerHTML = items.map(([id, name, desc]) => `
+    <div class="card">
+      <svg class="big"><use href="#${id}"/></svg>
+      <div class="label"><b>${id}</b>${name}</div>
+      <div class="desc">${desc}</div>
+      <div class="bar">
+        <div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+        <svg><use href="#${id}"/></svg>
+        <div class="t"><div>aftersight</div><small>~/dev/cesc/aftersight</small></div>
+      </div>
+      <div class="sizes"><svg><use href="#${id}"/></svg><svg><use href="#${id}"/></svg><svg><use href="#${id}"/></svg></div>
+    </div>`).join("");
+</script>
+</body>
+</html>

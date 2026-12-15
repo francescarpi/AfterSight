@@ -4,8 +4,8 @@ mod diff_view;
 mod sidebar;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, ViewportCommand,
-    pos2, vec2,
+    self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, ViewportCommand,
+    vec2,
 };
 
 use crate::app::{App, ViewMode};
@@ -68,7 +68,7 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
                         ui.label(widgets::stats_job(Some(totals), 12.0));
                     });
                 } else {
-                    ui.label(RichText::new("Aftersight").font(theme::ui_font(14.0)).color(TEXT).strong());
+                    ui.label(RichText::new("AfterSight").font(theme::ui_font(14.0)).color(TEXT).strong());
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -154,13 +154,20 @@ pub fn logo(ui: &mut Ui, size: f32) {
         Stroke::new(4.5, PANEL),
         egui::StrokeKind::Middle,
     );
-    painter.text(
-        pos2(rect.center().x, rect.center().y + size * 0.02),
-        Align2::CENTER_CENTER,
-        "Δ",
-        egui::FontId::proportional(size * 0.55),
-        BG,
-    );
+    // The eye: an almond made of two quadratic curves, and a round pupil.
+    // Coordinates are on a 100×100 grid (same as design/icon.svg).
+    let p = |x: f32, y: f32| rect.left_top() + vec2(x, y) * (size / 100.0);
+    let quad = |a: egui::Pos2, c: egui::Pos2, b: egui::Pos2| {
+        (0..16).map(move |i| {
+            let t = i as f32 / 16.0;
+            let u = 1.0 - t;
+            (a.to_vec2() * (u * u) + c.to_vec2() * (2.0 * u * t) + b.to_vec2() * (t * t)).to_pos2()
+        })
+    };
+    let (left, right) = (p(16.0, 50.0), p(84.0, 50.0));
+    let outline: Vec<_> = quad(left, p(50.0, 18.0), right).chain(quad(right, p(50.0, 82.0), left)).collect();
+    painter.add(egui::Shape::closed_line(outline, Stroke::new(size * 0.075, BG)));
+    painter.circle_filled(rect.center(), size * 0.12, BG);
 }
 
 /// Repository name over its path, as one block centered vertically in the bar.
