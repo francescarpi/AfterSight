@@ -6,6 +6,7 @@ mod icons;
 mod theme;
 mod ui;
 mod widgets;
+mod worker;
 
 use std::path::PathBuf;
 

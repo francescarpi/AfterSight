@@ -18,21 +18,26 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if app.repo.is_none() {
         return welcome(app, ui);
     }
-    if app.snapshot.as_ref().is_some_and(|s| s.files.is_empty()) {
-        return empty_state(ui, Icon::Check, "Sin cambios", "El árbol de trabajo está limpio.");
+    let Some(snapshot) = &app.snapshot else {
+        return loading(app, ui);
+    };
+    if snapshot.files.is_empty() {
+        return empty_state(ui, Icon::Check, "No changes", "The working tree is clean.");
     }
-    if app.selected_file().is_none() || app.loaded.is_none() {
-        return empty_state(ui, Icon::Search, "Selecciona un fichero", "Elige un fichero de la lista para ver su diff.");
+    if app.selected_file().is_none() {
+        return empty_state(ui, Icon::Search, "Select a file", "Pick a file from the list to see its diff.");
     }
 
     file_header(app, ui);
 
-    let loaded = app.loaded.as_ref().expect("checked above");
+    let Some(loaded) = app.loaded.as_ref() else {
+        return loading(app, ui);
+    };
     if loaded.diff.binary {
-        return empty_state(ui, Icon::Copy, "Fichero binario", "No se puede mostrar el contenido.");
+        return empty_state(ui, Icon::Copy, "Binary file", "Its contents cannot be shown.");
     }
     if loaded.diff.hunks.is_empty() {
-        return empty_state(ui, Icon::Check, "Sin cambios de contenido", "Solo cambian permisos o el nombre.");
+        return empty_state(ui, Icon::Check, "No content changes", "Only the mode or the name changed.");
     }
 
     let split = app.view == ViewMode::Split;
@@ -124,19 +129,19 @@ fn file_header(app: &mut App, ui: &mut Ui) {
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if widgets::icon_button(ui, Icon::Copy, "Copiar ruta", true).clicked() {
+                    if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
                         ui.ctx().copy_text(file.path.clone());
                     }
-                    if widgets::icon_button(ui, Icon::ChevronDown, "Bloque siguiente (n)", hunks > 1).clicked() {
+                    if widgets::icon_button(ui, Icon::ChevronDown, "Next hunk (n)", hunks > 1).clicked() {
                         app.jump_hunk(true);
                     }
-                    if widgets::icon_button(ui, Icon::ChevronUp, "Bloque anterior (p)", hunks > 1).clicked() {
+                    if widgets::icon_button(ui, Icon::ChevronUp, "Previous hunk (p)", hunks > 1).clicked() {
                         app.jump_hunk(false);
                     }
                     if hunks > 0 {
-                        let word = if hunks == 1 { "bloque" } else { "bloques" };
+                        let word = if hunks == 1 { "hunk" } else { "hunks" };
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} de {hunks} {word}", current.min(hunks))).color(MUTED).size(12.0));
+                        ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(MUTED));
                     }
                 });
             });
@@ -301,6 +306,20 @@ fn minimap(ui: &mut Ui, diff: &FileDiff, split: bool, scroll: ScrollInfo) -> Opt
     None
 }
 
+/// Shown while the background thread works; only after a short delay so that
+/// fast loads don't flash.
+fn loading(app: &App, ui: &mut Ui) {
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+    if app.selected_at.elapsed() < DELAY {
+        ui.ctx().request_repaint_after(DELAY);
+        return;
+    }
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() * 0.45).max(20.0));
+        ui.label(RichText::new("Loading…").color(MUTED));
+    });
+}
+
 fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.38).max(20.0));
@@ -308,7 +327,7 @@ fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str) {
         ui.painter().rect(r, CornerRadius::same(12), PANEL, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
         icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), icon, MUTED);
         ui.add_space(14.0);
-        ui.label(RichText::new(title).size(15.0).color(TEXT));
+        ui.label(RichText::new(title).font(theme::ui_font(15.0)).color(TEXT));
         ui.add_space(6.0);
         ui.label(RichText::new(subtitle).color(MUTED));
     });
@@ -319,12 +338,12 @@ fn welcome(app: &mut App, ui: &mut Ui) {
         ui.add_space((ui.available_height() * 0.32).max(20.0));
         super::logo(ui, 56.0);
         ui.add_space(18.0);
-        ui.label(RichText::new("Abre un repositorio git").size(20.0).color(TEXT));
+        ui.label(RichText::new("Open a git repository").font(theme::ui_font(20.0)).color(TEXT));
         ui.add_space(8.0);
-        ui.label(RichText::new("o pásale la ruta al arrancar:  what-ia-did <ruta>").font(theme::mono(12.0)).color(MUTED));
+        ui.label(RichText::new("or pass its path on start:  what-ia-did <path>").font(theme::mono(12.0)).color(MUTED));
         ui.add_space(20.0);
         let shortcut = format!("{}O", widgets::SHORTCUT_MOD);
-        if widgets::button(ui, Some(Icon::Folder), "Abrir repo", Some(&shortcut), true).clicked() {
+        if widgets::button(ui, Some(Icon::Folder), "Open repo", Some(&shortcut), true).clicked() {
             app.pick_folder();
         }
     });

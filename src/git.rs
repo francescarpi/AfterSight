@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Which changes to look at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     /// Working tree against HEAD (staged + unstaged).
     All,
@@ -131,7 +131,7 @@ fn git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("no se pudo ejecutar git: {e}"))
+        .map_err(|e| format!("could not run git: {e}"))
 }
 
 fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {

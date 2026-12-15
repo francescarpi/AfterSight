@@ -1,19 +1,21 @@
 //! Application state and the logic that is independent of drawing.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::diff::{self, FileDiff, Row};
+use crate::diff::Row;
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
-use crate::highlight::Highlighter;
 use crate::ui;
+use crate::worker::{DiffKey, Event, LoadedDiff, Worker};
 
 /// How often the working tree is re-read.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
 /// Height of one diff row, in points.
-pub const ROW_H: f32 = 20.0;
+pub const ROW_H: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -21,14 +23,10 @@ pub enum ViewMode {
     Split,
 }
 
-/// The diff currently on screen.
-pub struct LoadedDiff {
-    pub path: String,
-    pub scope: Scope,
-    raw: String,
-    pub diff: FileDiff,
-    pub language: String,
-}
+/// Parsed diffs kept in memory; beyond this many the cache is emptied.
+const CACHE_LIMIT: usize = 200;
+/// How many files before/after the selection are loaded in advance.
+const PREFETCH_AROUND: usize = 2;
 
 /// Scroll position of the diff, as reported by the last frame.
 #[derive(Default, Clone, Copy)]
@@ -45,9 +43,13 @@ pub struct App {
     pub view: ViewMode,
     pub filter: String,
     pub selected: Option<String>,
-    pub loaded: Option<LoadedDiff>,
+    /// When the current selection was made (to delay the "loading" message).
+    pub selected_at: Instant,
+    /// Diff of the selected file, once it has been loaded.
+    pub loaded: Option<Arc<LoadedDiff>>,
     pub error: Option<String>,
     pub last_refresh: Instant,
+    status_in_flight: bool,
     pub collapsed_dirs: std::collections::HashSet<String>,
 
     pub scroll: ScrollInfo,
@@ -55,7 +57,10 @@ pub struct App {
     pub pending_scroll: Option<f32>,
     pub focus_filter: bool,
 
-    highlighter: Highlighter,
+    worker: Worker,
+    cache: HashMap<DiffKey, Arc<LoadedDiff>>,
+    /// Scroll offset per diff, restored when coming back to a file.
+    scroll_memory: HashMap<DiffKey, f32>,
     pick_on_start: bool,
 }
 
@@ -69,14 +74,18 @@ impl App {
             view: ViewMode::Unified,
             filter: String::new(),
             selected: None,
+            selected_at: Instant::now(),
             loaded: None,
             error: None,
             last_refresh: Instant::now(),
+            status_in_flight: false,
             collapsed_dirs: Default::default(),
             scroll: ScrollInfo::default(),
             pending_scroll: None,
             focus_filter: false,
-            highlighter: Highlighter::new(),
+            worker: Worker::spawn(cc.egui_ctx.clone()),
+            cache: HashMap::new(),
+            scroll_memory: HashMap::new(),
             pick_on_start: false,
         };
         match initial_path {
@@ -94,6 +103,9 @@ impl App {
         self.loaded = None;
         self.filter.clear();
         self.collapsed_dirs.clear();
+        self.cache.clear();
+        self.scroll_memory.clear();
+        self.status_in_flight = false;
         match git::repo_root(path) {
             Ok(root) => {
                 self.repo = Some(root);
@@ -102,7 +114,7 @@ impl App {
             }
             Err(e) => {
                 self.repo = None;
-                self.error = Some(format!("{} no es un repositorio git: {e}", path.display()));
+                self.error = Some(format!("{} is not a git repository: {e}", path.display()));
             }
         }
     }
@@ -113,20 +125,59 @@ impl App {
         }
     }
 
+    /// Ask the background thread to re-read the repository.
     pub fn refresh(&mut self) {
-        self.last_refresh = Instant::now();
         let Some(root) = self.repo.clone() else { return };
-        match git::snapshot(&root) {
-            Ok(snap) => {
-                if self.snapshot.as_ref() != Some(&snap) {
-                    self.snapshot = Some(snap);
+        self.status_in_flight = true;
+        self.worker.request_snapshot(root);
+    }
+
+    /// Apply whatever the background threads have finished.
+    fn poll_worker(&mut self) {
+        while let Some(event) = self.worker.try_recv() {
+            match event {
+                Event::Snapshot { root, result } => {
+                    if self.repo.as_ref() != Some(&root) {
+                        continue;
+                    }
+                    self.status_in_flight = false;
+                    self.last_refresh = Instant::now();
+                    match result {
+                        Ok(snap) => {
+                            if self.snapshot.as_ref() != Some(&snap) {
+                                self.snapshot = Some(snap);
+                            }
+                            self.error = None;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                    self.ensure_selection();
+                    // Re-check the diff on screen too: its content may change
+                    // without the line counts changing.
+                    self.show_selected();
                 }
-                self.error = None;
+                Event::Diff { root, key, result } => {
+                    if self.repo.as_ref() != Some(&root) {
+                        continue;
+                    }
+                    let current = self.current_key().as_ref() == Some(&key);
+                    match result {
+                        Ok(loaded) => {
+                            if self.cache.len() >= CACHE_LIMIT {
+                                self.cache.clear();
+                            }
+                            self.cache.insert(key, loaded.clone());
+                            if current {
+                                self.loaded = Some(loaded);
+                                self.prefetch_neighbours();
+                            }
+                        }
+                        Err(e) if current => self.error = Some(e),
+                        Err(_) => {}
+                    }
+                }
             }
-            Err(e) => self.error = Some(e),
         }
-        self.ensure_selection();
-        self.load_diff();
     }
 
     // ---------- file list ----------
@@ -186,7 +237,7 @@ impl App {
     pub fn select(&mut self, path: String) {
         if self.selected.as_ref() != Some(&path) {
             self.selected = Some(path);
-            self.load_diff();
+            self.show_selected();
         }
     }
 
@@ -194,13 +245,13 @@ impl App {
         if self.scope != scope {
             self.scope = scope;
             self.ensure_selection();
-            self.load_diff();
+            self.show_selected();
         }
     }
 
     pub fn filter_changed(&mut self) {
         self.ensure_selection();
-        self.load_diff();
+        self.show_selected();
     }
 
     /// Move the selection by `delta` within the visible files.
@@ -223,39 +274,51 @@ impl App {
 
     // ---------- diff ----------
 
-    /// (Re)load the diff of the selected file. Keeps the parsed diff (and the
-    /// scroll position) when nothing changed.
-    fn load_diff(&mut self) {
+    fn current_key(&self) -> Option<DiffKey> {
+        self.selected.as_ref().map(|p| DiffKey { path: p.clone(), scope: self.scope })
+    }
+
+    /// Show the selected file's diff: instantly from the cache if we have it, and
+    /// ask the background thread to (re)load it either way.
+    fn show_selected(&mut self) {
+        let key = self.current_key();
+        let previous = self.loaded.as_ref().map(|l| l.key.clone());
+        if key != previous {
+            // Remember where we were in the old file, and go back to where we
+            // were in the new one.
+            if let Some(prev) = previous {
+                self.scroll_memory.insert(prev, self.scroll.offset);
+            }
+            self.pending_scroll = Some(key.as_ref().and_then(|k| self.scroll_memory.get(k)).copied().unwrap_or(0.0));
+            self.selected_at = Instant::now();
+            self.loaded = key.as_ref().and_then(|k| self.cache.get(k)).cloned();
+        }
         let (Some(root), Some(file)) = (self.repo.clone(), self.selected_file().cloned()) else {
             self.loaded = None;
             return;
         };
-        let raw = match git::file_diff(&root, &file, self.scope) {
-            Ok(raw) => raw,
-            Err(e) => {
-                self.error = Some(e);
-                return;
-            }
-        };
-        let same_file = self
-            .loaded
-            .as_ref()
-            .is_some_and(|l| l.path == file.path && l.scope == self.scope);
-        if same_file && self.loaded.as_ref().is_some_and(|l| l.raw == raw) {
+        let known = self.loaded.as_ref().map(|l| l.raw_hash);
+        self.worker.request_diff(root, file, self.scope, known, false);
+    }
+
+    /// Load the files around the selection in advance so j/k feels instant.
+    fn prefetch_neighbours(&mut self) {
+        let Some(root) = self.repo.clone() else { return };
+        let visible = self.visible_files();
+        let Some(i) = self.selected.as_ref().and_then(|s| visible.iter().position(|f| &f.path == s)) else {
             return;
+        };
+        let lo = i.saturating_sub(PREFETCH_AROUND);
+        let hi = (i + PREFETCH_AROUND).min(visible.len() - 1);
+        let wanted: Vec<FileEntry> = (lo..=hi)
+            .filter(|&j| j != i)
+            .map(|j| visible[j])
+            .filter(|f| !self.cache.contains_key(&DiffKey { path: f.path.clone(), scope: self.scope }))
+            .cloned()
+            .collect();
+        for file in wanted {
+            self.worker.request_diff(root.clone(), file, self.scope, None, true);
         }
-        let mut parsed = diff::parse(&raw);
-        self.highlighter.highlight(&mut parsed, &file.path);
-        if !same_file {
-            self.pending_scroll = Some(0.0);
-        }
-        self.loaded = Some(LoadedDiff {
-            path: file.path.clone(),
-            scope: self.scope,
-            raw,
-            diff: parsed,
-            language: self.highlighter.language(&file.path),
-        });
     }
 
     /// Row indices where hunks start, in the current view.
@@ -354,7 +417,8 @@ impl eframe::App for App {
             self.pick_on_start = false;
             self.pick_folder();
         }
-        if self.repo.is_some() && self.last_refresh.elapsed() >= REFRESH_EVERY {
+        self.poll_worker();
+        if self.repo.is_some() && !self.status_in_flight && self.last_refresh.elapsed() >= REFRESH_EVERY {
             self.refresh();
         }
         // Wake up for auto-refresh and the "updated N s ago" label.

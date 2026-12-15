@@ -45,7 +45,7 @@ fn header(app: &mut App, ui: &mut Ui) {
                         icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Icon::Search, FAINT);
                         let edit = egui::TextEdit::singleline(&mut app.filter)
                             .frame(Frame::NONE)
-                            .hint_text(RichText::new("Filtrar ficheros…").color(FAINT))
+                            .hint_text(RichText::new("Filter files…").color(FAINT))
                             .font(theme::ui_font(13.0))
                             .desired_width(ui.available_width() - 40.0);
                         let resp = ui.add(edit);
@@ -65,7 +65,7 @@ fn header(app: &mut App, ui: &mut Ui) {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (scope, label) in [(Scope::All, "Todos"), (Scope::Staged, "Staged"), (Scope::Unstaged, "Sin stage")] {
+                for (scope, label) in [(Scope::All, "All"), (Scope::Staged, "Staged"), (Scope::Unstaged, "Unstaged")] {
                     if tab(ui, label, app.scope_count(scope), app.scope == scope).clicked() {
                         app.set_scope(scope);
                     }
@@ -103,7 +103,7 @@ fn footer(app: &App, ui: &mut Ui) {
         .frame(Frame::new().inner_margin(Margin::symmetric(14, 12)))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new("ÚLTIMO COMMIT").font(theme::ui_font(10.5)).color(FAINT));
+            ui.label(RichText::new("LAST COMMIT").font(theme::ui_font(10.5)).color(FAINT));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new(&head.hash).font(theme::mono(11.0)).color(ACCENT));
@@ -151,7 +151,7 @@ fn tree(app: &mut App, ui: &mut Ui) {
         if rows.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
-                let msg = if app.filter.is_empty() { "Sin cambios aquí" } else { "Nada coincide con el filtro" };
+                let msg = if app.filter.is_empty() { "No changes here" } else { "Nothing matches the filter" };
                 ui.label(RichText::new(msg).color(MUTED));
             });
         }

@@ -42,12 +42,16 @@ pub const HUNK_TEXT: Color32 = rgb(0x9d, 0x93, 0xc9);
 
 pub const RADIUS: u8 = 7;
 
+/// Every font size in the code is written for a 13 px base; this scales them all
+/// (13 → 14 px for the UI, 12.5 → 13.5 px for code).
+pub const FONT_SCALE: f32 = 14.0 / 13.0;
+
 pub fn mono(size: f32) -> FontId {
-    FontId::monospace(size)
+    FontId::monospace(size * FONT_SCALE)
 }
 
 pub fn ui_font(size: f32) -> FontId {
-    FontId::proportional(size)
+    FontId::proportional(size * FONT_SCALE)
 }
 
 /// Color and tinted background for a status badge.
@@ -120,42 +124,19 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Use the platform's UI and code fonts when they can be found; keep egui's
-/// bundled fonts as fallback (they also provide the glyphs those may lack).
+/// Inter for the UI and Fira Code for code, bundled so the app looks the same on
+/// every platform. egui's own fonts stay as fallback for glyphs they lack.
 fn install_fonts(ctx: &egui::Context) {
-    #[cfg(target_os = "macos")]
-    const UI: &[&str] = &["/System/Library/Fonts/SFNS.ttf"];
-    #[cfg(target_os = "macos")]
-    const MONO: &[&str] = &["/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"];
-
-    #[cfg(target_os = "windows")]
-    const UI: &[&str] = &["C:\\Windows\\Fonts\\segoeui.ttf"];
-    #[cfg(target_os = "windows")]
-    const MONO: &[&str] = &["C:\\Windows\\Fonts\\CascadiaMono.ttf", "C:\\Windows\\Fonts\\consola.ttf"];
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    const UI: &[&str] = &[
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
-        "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    ];
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    const MONO: &[&str] = &[
-        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    ];
+    static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
+    static FIRA_CODE: &[u8] = include_bytes!("../assets/fonts/FiraCode-Variable.ttf");
 
     let mut fonts = FontDefinitions::default();
-    for (family, candidates, name) in [
-        (FontFamily::Proportional, UI, "system-ui"),
-        (FontFamily::Monospace, MONO, "system-mono"),
+    for (family, name, bytes) in [
+        (FontFamily::Proportional, "Inter", INTER),
+        (FontFamily::Monospace, "Fira Code", FIRA_CODE),
     ] {
-        if let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) {
-            fonts
-                .font_data
-                .insert(name.to_owned(), FontData::from_owned(bytes).into());
-            fonts.families.entry(family).or_default().insert(0, name.to_owned());
-        }
+        fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes).into());
+        fonts.families.entry(family).or_default().insert(0, name.to_owned());
     }
     ctx.set_fonts(fonts);
 }

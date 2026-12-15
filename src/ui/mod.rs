@@ -62,7 +62,7 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
                     let (n, totals) = app.scope_totals();
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        let word = if n == 1 { "fichero" } else { "ficheros" };
+                        let word = if n == 1 { "file" } else { "files" };
                         ui.label(RichText::new(format!("{n} {word}")).font(theme::mono(12.0)).color(MUTED));
                         ui.label(widgets::stats_job(Some(totals), 12.0));
                     });
@@ -72,18 +72,18 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    if widgets::button(ui, Some(Icon::Folder), "Abrir repo", None, true).clicked() {
+                    if widgets::button(ui, Some(Icon::Folder), "Open repo", None, true).clicked() {
                         app.pick_folder();
                     }
                     if app.repo.is_some() {
                         let shortcut = format!("{SHORTCUT_MOD}R");
-                        if widgets::button(ui, Some(Icon::Refresh), "Refrescar", Some(&shortcut), false).clicked() {
+                        if widgets::button(ui, Some(Icon::Refresh), "Refresh", Some(&shortcut), false).clicked() {
                             app.refresh();
                         }
                         widgets::segmented(
                             ui,
                             &mut app.view,
-                            &[(ViewMode::Unified, "Unificado"), (ViewMode::Split, "Lado a lado")],
+                            &[(ViewMode::Unified, "Unified"), (ViewMode::Split, "Side by side")],
                         );
                     }
                 });
@@ -106,16 +106,16 @@ fn status_bar(app: &mut App, ui: &mut Ui) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         status_dot(ui, ADD);
-                        ui.label(small("Vigilando cambios".into(), MUTED));
+                        ui.label(small("Watching for changes".into(), MUTED));
                     });
                     let secs = app.last_refresh.elapsed().as_secs();
-                    let ago = if secs == 0 { "ahora".to_string() } else { format!("hace {secs} s") };
-                    ui.label(small(format!("Actualizado {ago}"), MUTED));
+                    let ago = if secs == 0 { "just now".to_string() } else { format!("{secs} s ago") };
+                    ui.label(small(format!("Updated {ago}"), MUTED));
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(small(
-                        "j / k  fichero · n / p  bloque · v  vista".into(),
+                        "j / k  file · n / p  hunk · v  view".into(),
                         MUTED,
                     ));
                     if let Some(l) = &app.loaded {

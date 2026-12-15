@@ -1,7 +1,7 @@
 //! Custom widgets in the app's style.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2,
+    self, Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2,
     text::LayoutJob, text::TextFormat, vec2,
 };
 
@@ -124,7 +124,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
 pub fn paint_badge(painter: &egui::Painter, rect: Rect, kind: Kind) {
     let (fg, bg) = theme::status_colors(kind);
     painter.rect_filled(rect, CornerRadius::same(5), bg);
-    painter.text(rect.center(), Align2::CENTER_CENTER, kind.letter(), FontId::monospace(10.5), fg);
+    painter.text(rect.center(), Align2::CENTER_CENTER, kind.letter(), theme::mono(10.0), fg);
 }
 
 pub fn badge(ui: &mut Ui, kind: Kind) {

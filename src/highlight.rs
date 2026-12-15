@@ -128,7 +128,7 @@ fn build_job(
     job
 }
 
-/// Our own palette (the one in design/propuesta-ui-v1.png) as a syntect theme.
+/// Our own palette (the one in design/ui-proposal-v1.png) as a syntect theme.
 fn code_theme() -> Theme {
     const RULES: &[(&str, u32)] = &[
         ("comment, punctuation.definition.comment", 0x636b80),
@@ -159,5 +159,32 @@ fn code_theme() -> Theme {
                 style: StyleModifier { foreground: Some(color(*hex)), background: None, font_style: None },
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    #[test]
+    #[ignore]
+    fn time_load() {
+        use std::time::Instant;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let t = Instant::now();
+        let h = super::Highlighter::new();
+        eprintln!("highlighter init: {:?}", t.elapsed());
+        let t = Instant::now();
+        let snap = crate::git::snapshot(root).unwrap();
+        eprintln!("snapshot: {:?}", t.elapsed());
+        for path in ["src/ui/diff_view.rs", "src/app.rs", "src/git.rs"] {
+            let raw = std::process::Command::new("git").args(["-C", root.to_str().unwrap(), "diff", "085876b", "--", path]).output().unwrap();
+            let raw = String::from_utf8_lossy(&raw.stdout);
+            let t = Instant::now();
+            let mut d = crate::diff::parse(&raw);
+            let tp = t.elapsed();
+            let t = Instant::now();
+            h.highlight(&mut d, path);
+            eprintln!("{path}: {} lines, parse {:?}, highlight {:?}", d.line_count(), tp, t.elapsed());
+        }
+        let _ = snap;
     }
 }

@@ -1,80 +1,106 @@
 # AGENTS.md
 
-App de escritorio en Rust que muestra el diff de git de un repositorio: qué ficheros
-han cambiado y el diff de cada uno. Se desarrolla por iteraciones pequeñas.
+Desktop app in Rust that shows the git diff of a repository: which files changed and the
+diff of each one. Built in small iterations.
 
-## Cómo trabajar
+## Language
+
+**Everything in the project is in English**: UI text, code, identifiers, comments, docs
+(this file included) and commit messages — even when the conversation with the user is in
+Spanish.
+
+## How to work
 
 ```sh
-cargo run -- /ruta/al/repo   # abre ese repo (cualquier subcarpeta vale)
-cargo run                    # sin ruta: al arrancar pide elegir carpeta
-cargo test                   # tests del parser de diffs (src/diff.rs)
+cargo run -- /path/to/repo   # open that repo (any subfolder works)
+cargo run                    # no path: asks for a folder on start
+cargo test                   # diff parser tests (src/diff.rs)
+cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 ```
 
-- Textos de la interfaz en **español**; código, identificadores y comentarios en **inglés**.
-- El hook global de pre-commit pide confirmar el autor; en este repo ya está aprobado
-  (`.git/.name_and_email_approved`).
-- Antes de dar algo por terminado: `cargo build` sin warnings, `cargo test` en verde, y
-  si cambia la UI, arrancarla y mirarla (captura de pantalla).
+- Commit messages: no `Co-Authored-By` trailer (or any other AI attribution).
+- The global pre-commit hook asks to confirm the author; it is already approved in this
+  repo (`.git/.name_and_email_approved`).
+- Before calling something done: `cargo build` with no warnings, `cargo test` green and, if
+  the UI changed, run it and look at it (screenshot).
 
-## Estructura
+## Layout
 
-| Fichero | Qué hace |
+| File | What it does |
 |---|---|
-| `src/main.rs` | Arranque: argumentos, ventana (barra de título personalizada en macOS). |
-| `src/app.rs` | Estado de la app y lógica sin dibujo: refresco, selección, ámbito, saltos entre bloques, atajos. |
-| `src/git.rs` | Llamadas al CLI de `git`: estado, numstat, rama, último commit, diff de un fichero. |
-| `src/diff.rs` | Parser de diff unificado → bloques, líneas, palabras cambiadas y filas para vista unificada / lado a lado. Tiene tests. |
-| `src/highlight.rs` | Resaltado de sintaxis con syntect y tema propio. |
-| `src/theme.rs` | Paleta de colores, fuentes del sistema y estilo de egui. |
-| `src/widgets.rs`, `src/icons.rs` | Botones, control segmentado, etiquetas de estado, barras +/−, iconos dibujados a mano. |
-| `src/ui/` | Vistas: `mod.rs` (barra superior y de estado), `sidebar.rs`, `diff_view.rs`. |
-| `design/` | Propuesta visual de referencia (`propuesta-ui-v1.png` y su HTML). |
+| `src/main.rs` | Startup: arguments, window (custom title bar on macOS). |
+| `src/app.rs` | App state and non-drawing logic: selection, scope, diff cache, hunk jumps, shortcuts. |
+| `src/worker.rs` | Background threads: repository status and diff loading/highlighting. |
+| `src/git.rs` | Calls to the `git` CLI: status, numstat, branch, last commit, diff of one file. |
+| `src/diff.rs` | Unified diff parser → hunks, lines, changed words and rows for the unified / side-by-side views. Has tests. |
+| `src/highlight.rs` | Syntax highlighting with syntect and our own theme. |
+| `src/theme.rs` | Color palette, fonts and egui style. |
+| `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
+| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`. |
+| `design/` | Visual reference (`ui-proposal-v1.png` and its HTML source). |
+| `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
-## Decisiones
+## Decisions
 
 ### Stack
-- **GUI: eframe/egui** (0.38). Es lo mismo que usa SolidCraft (que lleva una copia propia
-  de egui 0.37). El API de 0.38 usa `App::ui(&mut self, ui, frame)` y `egui::Panel::{top,left,…}.show(ui, …)`.
-- **Renderizador: wgpu** (el de por defecto de eframe; Metal/DX12/Vulkan). No usamos `glow`
-  (OpenGL, obsoleto en macOS).
-- **Diálogo de carpeta: `rfd`** (nativo en cada plataforma).
-- **Git a través del CLI `git`**, no `git2`/`gix`: sin dependencias nativas que compilar, y el
-  resultado es idéntico a lo que ve el usuario en terminal. Requisito: `git` instalado.
-- **Resaltado de sintaxis: `syntect` con `default-fancy`** (regex en Rust puro, sin oniguruma).
-  Tema propio en `highlight.rs` con la paleta de la propuesta. Por encima de 5.000 líneas
-  no se resalta, para no bloquear la UI.
+- **GUI: eframe/egui** (0.38). Same as SolidCraft (which vendors its own egui 0.37). The 0.38
+  API uses `App::ui(&mut self, ui, frame)` and `egui::Panel::{top,left,…}.show(ui, …)`.
+- **Renderer: wgpu** (eframe's default; Metal/DX12/Vulkan). Not `glow` (OpenGL is deprecated
+  on macOS).
+- **Folder dialog: `rfd`** (native on each platform).
+- **Git through the `git` CLI**, not `git2`/`gix`: no native dependencies to build, and the
+  output is exactly what the user sees in a terminal. Requirement: `git` installed.
+- **Syntax highlighting: `syntect` with `default-fancy`** (pure-Rust regex, no oniguruma).
+  Own theme in `highlight.rs` with the proposal's palette. Diffs over 5,000 lines are not
+  highlighted.
+- **Dependencies are optimized in debug builds too** (`[profile.dev.package."*"] opt-level = 3`):
+  without it syntect takes 150–370 ms per file; with it, 15–40 ms.
 
-### Comportamiento
-- La ruta se puede pasar como argumento; si no, se pide carpeta al abrir. Se resuelve a la
-  raíz del repo (`git rev-parse --show-toplevel`).
-- Tres ámbitos (pestañas de la barra lateral):
-  - **Todos**: árbol de trabajo contra `HEAD` (o contra el árbol vacío si aún no hay commits).
+### Performance
+- **The UI thread never runs git nor highlights code.** `worker.rs` has two threads: one reads
+  the repository status, the other loads, parses and highlights diffs. They send events over
+  a channel and request a repaint.
+- On the diff thread the selected file always goes first, and a new selection drops older
+  pending ones (pressing `j` ten times does not queue ten loads).
+- **Cache of highlighted diffs** per (file, scope) in `app.rs`: going back to a file is
+  instant. It is still re-requested in the background and only replaced if the hash of the
+  `git diff` output changed.
+- **Prefetch** of the 2 files before and after the selection.
+- Each file's scroll position is remembered.
+- "Loading…" only shows if loading takes over 150 ms, to avoid flicker.
+
+### Behavior
+- The path can be passed as an argument; otherwise a folder is asked for on start. It is
+  resolved to the repository root (`git rev-parse --show-toplevel`).
+- Three scopes (sidebar tabs):
+  - **All**: working tree against `HEAD` (or against the empty tree if there are no commits yet).
   - **Staged**: `git diff --cached`.
-  - **Sin stage**: árbol de trabajo contra el índice, más los ficheros sin seguimiento.
-- Los ficheros sin seguimiento se muestran como añadidos enteros (`git diff --no-index /dev/null <f>`).
-- **Refresco automático cada 2 s** (`REFRESH_EVERY` en `app.rs`), por sondeo y en el hilo de la UI.
-  Si el diff del fichero seleccionado no cambia, no se vuelve a parsear ni se pierde el scroll.
-- Si el fichero seleccionado desaparece, se selecciona el primero visible.
-- Atajos: `⌘R` refrescar, `⌘O` abrir, `⌘P` filtrar, `j/k` (o flechas) fichero, `n/p` bloque,
-  `v` cambiar vista, `Esc` sale del filtro. En Windows/Linux `⌘` es `Ctrl`.
+  - **Unstaged**: working tree against the index, plus untracked files.
+- Untracked files show as fully added (`git diff --no-index /dev/null <f>`).
+- **Auto-refresh every 2 s** (`REFRESH_EVERY` in `app.rs`), by polling, in the background. If
+  the selected file's diff did not change, it is not re-parsed and the scroll is kept.
+- If the selected file disappears, the first visible one gets selected.
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `j/k` (or arrows) file, `n/p` hunk, `v`
+  toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
 
-### Diseño visual
-- Referencia: `design/propuesta-ui-v1.png`. Tema oscuro, acento morado `#a78bfa`, verde/rojo
-  para añadido/borrado, ámbar para modificado, azul para sin seguimiento. Todos los colores
-  están en `theme.rs`.
-- Fuentes del sistema cuando existen (SF Pro / SF Mono en macOS, Segoe UI / Cascadia o
-  Consolas en Windows, Inter / JetBrains Mono / DejaVu en Linux); si no, las de egui.
-- En macOS el contenido ocupa también la barra de título (transparente); la barra superior
-  deja hueco a los semáforos y sirve para arrastrar la ventana (doble clic maximiza).
-- El diff se pinta con `ScrollArea::show_rows` y filas de altura fija (`ROW_H`), así solo se
-  dibuja lo visible y saltar a un bloque es una cuenta (`fila × ROW_H`).
-- Vista lado a lado: los bloques de líneas borradas y añadidas se emparejan fila a fila; la
-  palabra cambiada se resalta comparando prefijo y sufijo comunes de cada pareja.
+### Visual design
+- Reference: `design/ui-proposal-v1.png`. Dark theme, violet accent `#a78bfa`, green/red for
+  added/deleted, amber for modified, blue for untracked. All colors live in `theme.rs`.
+- **Typography: Inter (UI) + Fira Code (code)**, embedded in the binary so the app looks the
+  same on every platform. Chosen by comparing real screenshots of the app with SF Pro/Mono,
+  Inter + JetBrains Mono, Geist and IBM Plex. Fira Code shows ligatures (`->` as `→`).
+- **Sizes**: 14 px UI / 13.5 px code. In code, sizes are written for a 13 px base and
+  `theme::FONT_SCALE` scales them; to change the overall size, change only that constant (and
+  `ROW_H` if code size changes a lot). Always use `theme::ui_font` / `theme::mono`.
+- On macOS the content also covers the (transparent) title bar; the top bar leaves room for
+  the traffic lights and is the window's drag area (double click maximizes).
+- The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
+  what is visible gets drawn and jumping to a hunk is arithmetic (`row × ROW_H`).
+- Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
+  is highlighted by stripping the common prefix and suffix of each pair.
 
-## Pendiente / ideas
-- Mover las llamadas a git a un hilo aparte (en repos grandes el sondeo puede notarse).
-- Vigilar el sistema de ficheros (`notify`) en lugar de sondear.
-- Scroll horizontal en la vista lado a lado (ahora el texto largo se corta).
-- Hacer stage / unstage desde la app.
-- Comprobar en Windows y Linux (solo se ha probado en macOS).
+## Pending / ideas
+- Watch the file system (`notify`) instead of polling.
+- Horizontal scroll in the side-by-side view (long lines are clipped now).
+- Stage / unstage from the app.
+- Test on Windows and Linux (only tested on macOS so far).
