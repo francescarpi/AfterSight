@@ -101,7 +101,9 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - A modal panel over the app (`ui/settings.rs`); every change applies instantly and is saved.
   The font list opens inside the panel (not a floating popup) so Esc and clicks stay simple:
   Esc closes the list first, then the panel. While it is open the plain-key shortcuts are off.
-- **Themes**: AfterSight Dark (default) and Light, Dracula, Nord, Solarized Dark and Light.
+- **Themes**: AfterSight Dark (default) and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
+  Macchiato, Mocha) and Solarized Dark and Light, shown 4 per row. The panel body scrolls
+  when the window is short.
   Each is a `Palette` in `theme.rs` written as base colors; the tinted ones (added/deleted
   backgrounds, hunk header…) are derived, with stronger tints on light themes.
 - The palette and sizes are process-wide atomics read with `pal()`, `ui_font()`, `mono()`,

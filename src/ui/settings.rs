@@ -17,6 +17,8 @@ const PAD: f32 = 22.0;
 const GAP: f32 = 12.0;
 const LIST_ROW_H: f32 = 30.0;
 const SIZE_STEP: f32 = 0.5;
+/// Theme cards per row.
+const COLUMNS: usize = 4;
 
 /// Which font the inline font list is choosing.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,12 +53,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             close |= header(ui);
             separator(ui);
-            Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 18, bottom: 18 }).show(ui, |ui| {
-                theme_section(ui, &mut app.settings);
-                ui.add_space(22.0);
-                font_section(ui, &mut app.settings, &mut app.fonts, &mut app.settings_ui);
-                ui.add_space(14.0);
-                preview(ui);
+            // Header and footer stay put; the body scrolls if the window is short.
+            let max_h = (ctx.content_rect().height() - 190.0).max(200.0);
+            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 18, bottom: 18 }).show(ui, |ui| {
+                    theme_section(ui, &mut app.settings);
+                    ui.add_space(10.0);
+                    font_section(ui, &mut app.settings, &mut app.fonts, &mut app.settings_ui);
+                    ui.add_space(14.0);
+                    preview(ui);
+                });
             });
             separator(ui);
             close |= footer(ui, &mut app.settings);
@@ -104,8 +110,8 @@ fn section_title(ui: &mut Ui, title: &str, hint: &str) {
 
 fn theme_section(ui: &mut Ui, settings: &mut Settings) {
     section_title(ui, "THEME", "applies instantly");
-    let card_w = (ui.available_width() - GAP * 2.0) / 3.0;
-    for row in PALETTES.chunks(3) {
+    let card_w = (ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    for row in PALETTES.chunks(COLUMNS) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for palette in row {
@@ -120,7 +126,7 @@ fn theme_section(ui: &mut Ui, settings: &mut Settings) {
 
 fn theme_card(ui: &mut Ui, palette: &Palette, width: f32, on: bool) -> egui::Response {
     let p = pal();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 132.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 118.0), Sense::click());
     let painter = ui.painter();
     let hovered = response.hovered();
     let stroke = if on {
@@ -130,20 +136,19 @@ fn theme_card(ui: &mut Ui, palette: &Palette, width: f32, on: bool) -> egui::Res
     };
     painter.rect(rect, CornerRadius::same(10), p.panel_2, stroke, StrokeKind::Inside);
 
-    let mini = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 92.0));
+    let mini = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 78.0));
     paint_mini(painter, mini, palette);
 
     let cy = mini.bottom() + 16.0;
-    let radio = pos2(rect.left() + 18.0, cy);
+    let radio = pos2(rect.left() + 16.0, cy);
     if on {
         painter.circle_filled(radio, 7.0, p.accent);
         painter.circle_filled(radio, 3.0, p.panel_2);
     } else {
         painter.circle_stroke(radio, 6.5, Stroke::new(1.5, p.faint));
     }
-    painter.text(radio + vec2(14.0, 0.0), Align2::LEFT_CENTER, palette.name, theme::ui_font(13.0), p.text);
-    let kind = if palette.dark { "dark" } else { "light" };
-    painter.text(pos2(rect.right() - 12.0, cy), Align2::RIGHT_CENTER, kind, theme::ui_font(11.0), p.faint);
+    let name = painter.with_clip_rect(rect.shrink(4.0));
+    name.text(radio + vec2(12.0, 0.0), Align2::LEFT_CENTER, palette.name, theme::ui_font(12.0), p.text);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -162,7 +167,7 @@ fn paint_mini(painter: &Painter, rect: Rect, t: &Palette) {
     painter.rect_filled(side, CornerRadius { nw: 0, ne: 0, sw: 6, se: 0 }, t.panel);
     painter.vline(side.right(), side.y_range(), Stroke::new(1.0, t.border));
     for (i, (w, color)) in [(0.7, t.muted), (0.8, t.accent), (0.6, t.muted), (0.75, t.muted), (0.5, t.muted)].into_iter().enumerate() {
-        let y = side.top() + 8.0 + i as f32 * 9.0;
+        let y = side.top() + 7.0 + i as f32 * 8.5;
         let bar = Rect::from_min_size(pos2(side.left() + 6.0, y), vec2((side.width() - 12.0) * w, 3.5));
         painter.rect_filled(bar, CornerRadius::same(2), color.gamma_multiply(if color == t.accent { 1.0 } else { 0.6 }));
     }
@@ -178,7 +183,7 @@ fn paint_mini(painter: &Painter, rect: Rect, t: &Palette) {
     ];
     let code_left = side.right() + 6.0;
     for (i, (bg, spans)) in lines.iter().enumerate() {
-        let y = top.bottom() + 6.0 + i as f32 * 11.0;
+        let y = top.bottom() + 5.0 + i as f32 * 9.5;
         if let Some(bg) = bg {
             painter.rect_filled(Rect::from_min_max(pos2(side.right() + 1.0, y - 2.0), pos2(rect.right() - 6.0, y + 6.0)), CornerRadius::same(1), *bg);
         }
