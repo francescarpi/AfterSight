@@ -99,3 +99,7 @@ See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind
 Built-in fonts: [Inter](https://rsms.me/inter/) and
 [Fira Code](https://github.com/tonsky/FiraCode), both under the SIL Open Font License
 (see `assets/fonts/`).
+
+## License
+
+[MIT](LICENSE). The bundled fonts keep their own license (SIL Open Font License).
