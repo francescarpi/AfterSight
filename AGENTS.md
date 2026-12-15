@@ -42,6 +42,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
 | `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `settings.rs` (⌘, panel). |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
+| `docs/screenshot.png` | README screenshot: a demo repo, taken with `screencapture -o -l <window id>` at 1440×900 pt, running with `HOME` pointed at a scratch folder (path shows as `~/…`, own settings). |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
 | `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, ad hoc signature. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |

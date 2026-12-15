@@ -16,6 +16,8 @@ just changed before committing.
 Written in Rust with [egui](https://github.com/emilk/egui). It talks to git through the `git`
 command line, so what you see is exactly what `git diff` shows.
 
+![AfterSight showing the changes of a small Rust project, with two files already reviewed](docs/screenshot.png)
+
 ## Features
 
 - **Three scopes**: *All* (working tree vs `HEAD`), *Staged* and *Unstaged* (including
