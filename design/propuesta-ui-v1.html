@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0d0f14;
+    --panel: #12151c;
+    --panel-2: #171b24;
+    --border: #222837;
+    --text: #d6dae3;
+    --muted: #7b8396;
+    --faint: #4b5263;
+    --accent: #a78bfa;
+    --add: #4ade80;
+    --add-bg: rgba(74, 222, 128, 0.10);
+    --add-hl: rgba(74, 222, 128, 0.28);
+    --del: #f87171;
+    --del-bg: rgba(248, 113, 113, 0.10);
+    --del-hl: rgba(248, 113, 113, 0.30);
+    --mod: #fbbf24;
+    --new: #60a5fa;
+    --mono: "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --ui: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; background: #05060a; }
+  body { font-family: var(--ui); color: var(--text); font-size: 13px; padding: 0; }
+
+  .window {
+    width: 1440px; height: 900px; background: var(--bg);
+    display: grid; grid-template-rows: 52px 1fr 28px; overflow: hidden;
+  }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    display: flex; align-items: center; gap: 14px; padding: 0 16px 0 88px;
+    background: var(--panel); border-bottom: 1px solid var(--border); position: relative;
+  }
+  .lights { position: absolute; left: 18px; display: flex; gap: 8px; }
+  .lights span { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 7px;
+    background: linear-gradient(135deg, #a78bfa, #60a5fa);
+    display: grid; place-items: center; font: 700 13px var(--mono); color: #0d0f14;
+  }
+  .repo { display: flex; flex-direction: column; line-height: 1.2; }
+  .repo b { font-size: 14px; font-weight: 600; }
+  .repo small { color: var(--muted); font: 11px var(--mono); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); font: 12px var(--mono); color: var(--text);
+  }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .summary { display: flex; gap: 10px; font: 12px var(--mono); color: var(--muted); }
+  .summary .a { color: var(--add); } .summary .d { color: var(--del); }
+  .spacer { flex: 1; }
+  .seg { display: flex; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+  .seg span { padding: 5px 12px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .seg span.on { background: #262c3b; color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--border); font-size: 12px; color: var(--text);
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #14101f; font-weight: 600; }
+  .btn svg { width: 14px; height: 14px; }
+  kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; }
+
+  /* ---------- body ---------- */
+  .main { display: grid; grid-template-columns: 320px 1fr; min-height: 0; }
+
+  .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .search {
+    margin: 14px 14px 10px; display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--faint);
+  }
+  .search svg { width: 14px; height: 14px; }
+  .search .spacer { flex: 1; }
+  .tabs { display: flex; gap: 4px; padding: 0 14px 10px; border-bottom: 1px solid var(--border); }
+  .tabs span { padding: 4px 9px; border-radius: 6px; font-size: 12px; color: var(--muted); }
+  .tabs span.on { background: var(--panel-2); color: var(--text); }
+  .tabs em { font-style: normal; color: var(--faint); margin-left: 4px; font-family: var(--mono); font-size: 11px; }
+
+  .tree { padding: 8px 8px; font-size: 13px; }
+  .folder { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--muted); font-size: 12px; }
+  .folder svg { width: 12px; height: 12px; }
+  .file {
+    display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 10px;
+    padding: 6px 8px; border-radius: 7px; position: relative;
+  }
+  .file.indent { padding-left: 26px; }
+  .file.sel { background: #1e2330; }
+  .file.sel::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--accent); }
+  .badge {
+    width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
+    font: 700 10px var(--mono);
+  }
+  .b-M { color: var(--mod); background: rgba(251,191,36,0.12); }
+  .b-A { color: var(--add); background: rgba(74,222,128,0.12); }
+  .b-D { color: var(--del); background: rgba(248,113,113,0.12); }
+  .b-U { color: var(--new); background: rgba(96,165,250,0.12); }
+  .fname { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .fname.del { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+  .stats { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); }
+  .stats .a { color: var(--add); } .stats .d { color: var(--del); }
+  .bar { display: flex; gap: 1.5px; }
+  .bar i { width: 5px; height: 8px; border-radius: 1.5px; background: #2a3040; display: block; }
+  .bar i.a { background: var(--add); } .bar i.d { background: var(--del); }
+
+  .sidebar-foot { margin-top: auto; padding: 12px 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .commit { display: flex; gap: 10px; align-items: center; }
+  .commit .hash { font: 11px var(--mono); color: var(--accent); }
+  .commit .msg { color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+  /* ---------- diff ---------- */
+  .diffwrap { display: grid; grid-template-columns: 1fr 14px; min-height: 0; }
+  .diff { overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  .fileheader {
+    display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+    border-bottom: 1px solid var(--border); background: var(--bg);
+  }
+  .crumbs { font: 13px var(--mono); color: var(--muted); }
+  .crumbs b { color: var(--text); font-weight: 600; }
+  .fileheader .stats { font-size: 12px; }
+  .iconbtn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); border: 1px solid var(--border); background: var(--panel); }
+  .iconbtn svg { width: 14px; height: 14px; }
+
+  .code { font: 12.5px/20px var(--mono); padding: 14px 0 0; }
+  .hunk {
+    display: grid; grid-template-columns: 52px 52px 1fr; align-items: center;
+    background: rgba(167,139,250,0.07); color: #9d93c9; margin: 0 0 2px; height: 28px;
+    border-top: 1px solid rgba(167,139,250,0.12); border-bottom: 1px solid rgba(167,139,250,0.12);
+  }
+  .hunk .expand { grid-column: 1 / 3; text-align: center; color: var(--faint); }
+  .hunk .h { padding-left: 14px; }
+  .hunk .h span { color: var(--muted); margin-left: 10px; }
+  .gap { height: 14px; }
+  .line { display: grid; grid-template-columns: 52px 52px 18px 1fr; white-space: pre; }
+  .ln { text-align: right; padding-right: 12px; color: var(--faint); user-select: none; }
+  .sign { color: var(--faint); }
+  .line.add { background: var(--add-bg); }
+  .line.add .ln { color: rgba(74,222,128,0.55); background: rgba(74,222,128,0.06); }
+  .line.add .sign { color: var(--add); }
+  .line.del { background: var(--del-bg); }
+  .line.del .ln { color: rgba(248,113,113,0.55); background: rgba(248,113,113,0.06); }
+  .line.del .sign { color: var(--del); }
+  mark { color: inherit; border-radius: 3px; padding: 1px 0; }
+  .line.add mark { background: var(--add-hl); }
+  .line.del mark { background: var(--del-hl); }
+
+  /* syntax */
+  .kw { color: #c792ea; } .ty { color: #82aaff; } .st { color: #c3e88d; }
+  .cm { color: #636b80; font-style: italic; } .nu { color: #f78c6c; } .mc { color: #89ddff; }
+  .fn { color: #ffcb6b; } .at { color: #8a93a8; }
+
+  .minimap { background: var(--panel); border-left: 1px solid var(--border); position: relative; }
+  .minimap i { position: absolute; left: 3px; right: 3px; border-radius: 2px; display: block; }
+  .minimap .view { position: absolute; left: 0; right: 0; top: 0; height: 52%; background: rgba(255,255,255,0.04); border-top: 1px solid rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.08); }
+
+  /* ---------- status bar ---------- */
+  .statusbar {
+    display: flex; align-items: center; gap: 18px; padding: 0 16px; font-size: 11.5px; color: var(--muted);
+    background: var(--panel); border-top: 1px solid var(--border);
+  }
+  .live { display: inline-flex; align-items: center; gap: 6px; }
+  .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--add); box-shadow: 0 0 6px var(--add); }
+</style>
+</head>
+<body>
+<div class="window">
+
+  <!-- top bar -->
+  <div class="topbar">
+    <div class="lights"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+    <div class="logo">Δ</div>
+    <div class="repo"><b>what-ia-did</b><small>~/dev/cesc/what-ia-did</small></div>
+    <span class="pill"><span class="dot"></span>master</span>
+    <div class="summary"><span>7 ficheros</span><span class="a">+215</span><span class="d">−25</span></div>
+    <div class="spacer"></div>
+    <div class="seg"><span class="on">Unificado</span><span>Lado a lado</span></div>
+    <span class="btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      Refrescar <kbd>⌘R</kbd>
+    </span>
+    <span class="btn primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      Abrir repo
+    </span>
+  </div>
+
+  <div class="main">
+    <!-- sidebar -->
+    <div class="sidebar">
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        Filtrar ficheros…
+        <span class="spacer"></span><kbd>⌘P</kbd>
+      </div>
+      <div class="tabs">
+        <span class="on">Todos<em>7</em></span><span>Staged<em>2</em></span><span>Sin stage<em>5</em></span>
+      </div>
+      <div class="tree" id="tree"></div>
+      <div class="sidebar-foot">
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)">Último commit</div>
+        <div class="commit"><span class="hash">085876b</span><span class="msg">Initial version: minimal git diff viewer GUI</span></div>
+      </div>
+    </div>
+
+    <!-- diff -->
+    <div class="diffwrap">
+      <div class="diff">
+        <div class="fileheader">
+          <span class="badge b-M">M</span>
+          <span class="crumbs">src / <b>main.rs</b></span>
+          <span class="stats"><span class="a">+31</span><span class="d">−9</span></span>
+          <span class="spacer" style="flex:1"></span>
+          <span style="color:var(--muted);font-size:12px">2 de 3 bloques</span>
+          <span class="iconbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 15-6-6-6 6"/></svg></span>
+          <span class="iconbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></span>
+          <span class="iconbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></span>
+        </div>
+        <div class="code" id="code"></div>
+      </div>
+      <div class="minimap" id="minimap"><div class="view"></div></div>
+    </div>
+  </div>
+
+  <!-- status bar -->
+  <div class="statusbar">
+    <span class="live">Vigilando cambios</span>
+    <span>Actualizado hace 2 s</span>
+    <span class="spacer" style="flex:1"></span>
+    <span>Rust</span><span>UTF-8</span><span>LF</span>
+    <span>j / k  siguiente fichero · n / p  siguiente bloque</span>
+  </div>
+</div>
+
+<script>
+// ---------- sidebar ----------
+const files = [
+  { folder: "src" },
+  { s: "M", name: "main.rs", a: 31, d: 9, indent: true, sel: true },
+  { s: "M", name: "git.rs", a: 18, d: 4, indent: true },
+  { s: "A", name: "diff.rs", a: 86, d: 0, indent: true },
+  { s: "A", name: "theme.rs", a: 54, d: 0, indent: true },
+  { s: "M", name: "Cargo.toml", a: 2, d: 0 },
+  { s: "U", name: "README.md", a: 24, d: 0 },
+  { s: "D", name: "notes.txt", a: 0, d: 12 },
+];
+const chevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+function bar(a, d) {
+  const total = a + d, n = 5;
+  const na = total ? Math.round((a / total) * n) : 0;
+  const nd = total ? Math.min(n - na, Math.max(d ? 1 : 0, Math.round((d / total) * n))) : 0;
+  let s = "";
+  for (let i = 0; i < n; i++) s += `<i class="${i < na ? "a" : i < na + nd ? "d" : ""}"></i>`;
+  return `<span class="bar">${s}</span>`;
+}
+document.getElementById("tree").innerHTML = files.map(f => {
+  if (f.folder) return `<div class="folder">${chevron}${f.folder}/</div>`;
+  const label = f.s === "U" ? "?" : f.s;
+  return `<div class="file ${f.indent ? "indent" : ""} ${f.sel ? "sel" : ""}">
+    <span class="badge b-${f.s}">${label}</span>
+    <span class="fname ${f.s === "D" ? "del" : ""}">${f.name}</span>
+    <span class="stats">${f.a ? `<span class="a">+${f.a}</span>` : ""}${f.d ? `<span class="d">−${f.d}</span>` : ""}${bar(f.a, f.d)}</span>
+  </div>`;
+}).join("");
+
+// ---------- diff ----------
+const hunks = [
+  { oldStart: 24, newStart: 24, ctx: "struct App {", lines: [
+    [" ", "#[derive(Default)]"],
+    [" ", "struct App {"],
+    [" ", "    /// Root of the opened repository."],
+    [" ", "    repo: Option<PathBuf>,"],
+    [" ", "    files: Vec<FileChange>,"],
+    [" ", "    selected: Option<usize>,"],
+    ["-", "    diff: String,", "String"],
+    ["+", "    diff: Vec<DiffLine>,", "Vec<DiffLine>"],
+    ["+", "    filter: String,"],
+    ["+", "    view: DiffView,"],
+    [" ", "    error: Option<String>,"],
+    ["-", "    /// Ask for a folder on the first frame."],
+    ["+", "    /// Ask for a folder on the first frame (when no path was given).", " (when no path was given)"],
+    [" ", "    pick_on_start: bool,"],
+    ["+", "    last_refresh: Instant,"],
+    [" ", "}"],
+  ]},
+  { oldStart: 98, newStart: 101, ctx: "impl eframe::App for App {", lines: [
+    [" ", "    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {"],
+    [" ", "        if self.pick_on_start {"],
+    [" ", "            self.pick_on_start = false;"],
+    [" ", "            self.pick_folder();"],
+    [" ", "        }"],
+    ["+", ""],
+    ["+", "        // Re-read the working tree every couple of seconds."],
+    ["+", "        if self.last_refresh.elapsed() > Duration::from_secs(2) {"],
+    ["+", "            self.refresh();"],
+    ["+", "            self.last_refresh = Instant::now();"],
+    ["+", "        }"],
+    ["+", "        ui.ctx().request_repaint_after(Duration::from_secs(2));"],
+    ["+", ""],
+    [" ", "        egui::Panel::top(\"toolbar\").show(ui, |ui| {"],
+  ]},
+  { oldStart: 131, newStart: 142, ctx: "fn ui(&mut self, ui: &mut egui::Ui, …)", lines: [
+    [" ", "            egui::ScrollArea::vertical().show(ui, |ui| {"],
+    ["-", "                for (i, f) in self.files.iter().enumerate() {", "self.files.iter().enumerate()"],
+    ["+", "                for (i, f) in self.visible_files() {", "self.visible_files()"],
+  ]},
+];
+
+const KW = new Set("fn let mut if else for in while loop match return struct enum impl pub use mod self Self true false as where move ref const static trait type crate super".split(" "));
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function hl(src) {
+  const re = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|(#\[[^\]]*\])|\b([a-z_][a-z0-9_]*!)|\b(\d+)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b([a-z_][a-z0-9_]*)(?=\s*\()|\b([a-z_][a-z0-9_]*)\b/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(src))) {
+    out += esc(src.slice(last, m.index));
+    const t = esc(m[0]);
+    if (m[1]) out += `<span class="cm">${t}</span>`;
+    else if (m[2]) out += `<span class="st">${t}</span>`;
+    else if (m[3]) out += `<span class="at">${t}</span>`;
+    else if (m[4]) out += `<span class="mc">${t}</span>`;
+    else if (m[5]) out += `<span class="nu">${t}</span>`;
+    else if (m[6]) out += `<span class="ty">${t}</span>`;
+    else if (m[7]) out += KW.has(m[7]) ? `<span class="kw">${t}</span>` : `<span class="fn">${t}</span>`;
+    else if (m[8]) out += KW.has(m[8]) ? `<span class="kw">${t}</span>` : t;
+    last = re.lastIndex;
+  }
+  return out + esc(src.slice(last));
+}
+function render(text, mark) {
+  if (!mark) return hl(text);
+  const i = text.lastIndexOf(mark);
+  return hl(text.slice(0, i)) + "<mark>" + hl(mark) + "</mark>" + hl(text.slice(i + mark.length));
+}
+
+let html = "", total = 0, marks = [];
+hunks.forEach((h, hi) => {
+  if (hi > 0) html += `<div class="gap"></div>`;
+  html += `<div class="hunk"><span class="expand">⋯</span><span class="h">@@ −${h.oldStart} +${h.newStart} @@<span>${esc(h.ctx)}</span></span></div>`;
+  total += 1.4;
+  let o = h.oldStart, n = h.newStart;
+  for (const [t, text, mk] of h.lines) {
+    const cls = t === "+" ? "add" : t === "-" ? "del" : "";
+    const lo = t === "+" ? "" : o++;
+    const ln = t === "-" ? "" : n++;
+    if (cls) marks.push({ at: total, cls });
+    html += `<div class="line ${cls}"><span class="ln">${lo}</span><span class="ln">${ln}</span><span class="sign">${t === " " ? "" : t}</span><span>${render(text, mk)}</span></div>`;
+    total += 1;
+  }
+});
+document.getElementById("code").innerHTML = html;
+
+// minimap: pretend the file is ~3x longer than what's visible
+const mm = document.getElementById("minimap");
+const scale = 0.52 / total;
+for (const m of marks) {
+  const el = document.createElement("i");
+  el.style.top = (m.at * scale * 100) + "%";
+  el.style.height = "4px";
+  el.style.background = m.cls === "add" ? "var(--add)" : "var(--del)";
+  el.style.opacity = "0.8";
+  mm.appendChild(el);
+}
+[["58%", "add", 5], ["66%", "del", 2], ["67%", "add", 3], ["84%", "add", 4]].forEach(([top, c, h]) => {
+  const el = document.createElement("i");
+  el.style.top = top; el.style.height = h + "px"; el.style.opacity = "0.8";
+  el.style.background = c === "add" ? "var(--add)" : "var(--del)";
+  mm.appendChild(el);
+});
+</script>
+</body>
+</html>

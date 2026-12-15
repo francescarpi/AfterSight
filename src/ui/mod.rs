@@ -1,0 +1,190 @@
+//! Drawing: top bar, status bar, and the layout that holds sidebar and diff.
+
+mod diff_view;
+mod sidebar;
+
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, ViewportCommand,
+    pos2, vec2,
+};
+
+use crate::app::{App, ViewMode};
+use crate::icons::Icon;
+use crate::theme::{self, *};
+use crate::widgets::{self, SHORTCUT_MOD};
+
+/// On macOS the window content extends under the (transparent) title bar,
+/// so the top bar leaves room for the traffic lights and acts as drag area.
+pub const CUSTOM_TITLEBAR: bool = cfg!(target_os = "macos");
+
+pub fn show(app: &mut App, ui: &mut Ui) {
+    top_bar(app, ui);
+    status_bar(app, ui);
+    if app.repo.is_some() {
+        sidebar::show(app, ui);
+    }
+    egui::CentralPanel::no_frame()
+        .frame(Frame::new().fill(BG))
+        .show(ui, |ui| diff_view::show(app, ui));
+}
+
+fn top_bar(app: &mut App, ui: &mut Ui) {
+    let left = if CUSTOM_TITLEBAR { 88 } else { 16 };
+    egui::Panel::top("topbar")
+        .exact_size(52.0)
+        .frame(Frame::new().fill(PANEL).inner_margin(Margin { left, right: 16, top: 0, bottom: 0 }))
+        .show(ui, |ui| {
+            if CUSTOM_TITLEBAR {
+                let bg = ui.interact(ui.max_rect(), ui.scope_id().with("drag"), Sense::click_and_drag());
+                if bg.drag_started() {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                if bg.double_clicked() {
+                    let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!max));
+                }
+            }
+
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                logo(ui, 26.0);
+
+                if let Some(root) = app.repo.clone() {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        let name = root.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
+                        ui.label(RichText::new(name).font(theme::ui_font(14.0)).color(TEXT).strong());
+                        ui.label(RichText::new(tilde(&root)).font(theme::mono(11.0)).color(MUTED));
+                    });
+                    if let Some(snap) = &app.snapshot {
+                        branch_pill(ui, &snap.branch);
+                    }
+                    let (n, totals) = app.scope_totals();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let word = if n == 1 { "fichero" } else { "ficheros" };
+                        ui.label(RichText::new(format!("{n} {word}")).font(theme::mono(12.0)).color(MUTED));
+                        ui.label(widgets::stats_job(Some(totals), 12.0));
+                    });
+                } else {
+                    ui.label(RichText::new("what-ia-did").font(theme::ui_font(14.0)).color(TEXT).strong());
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if widgets::button(ui, Some(Icon::Folder), "Abrir repo", None, true).clicked() {
+                        app.pick_folder();
+                    }
+                    if app.repo.is_some() {
+                        let shortcut = format!("{SHORTCUT_MOD}R");
+                        if widgets::button(ui, Some(Icon::Refresh), "Refrescar", Some(&shortcut), false).clicked() {
+                            app.refresh();
+                        }
+                        widgets::segmented(
+                            ui,
+                            &mut app.view,
+                            &[(ViewMode::Unified, "Unificado"), (ViewMode::Split, "Lado a lado")],
+                        );
+                    }
+                });
+            });
+        });
+}
+
+fn status_bar(app: &mut App, ui: &mut Ui) {
+    egui::Panel::bottom("statusbar")
+        .exact_size(28.0)
+        .frame(Frame::new().fill(PANEL).inner_margin(Margin::symmetric(16, 0)))
+        .show(ui, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                let small = |t: String, c: Color32| RichText::new(t).font(theme::ui_font(11.5)).color(c);
+                if let Some(err) = &app.error {
+                    status_dot(ui, DEL);
+                    ui.label(small(err.lines().next().unwrap_or_default().to_string(), DEL)).on_hover_text(err);
+                } else if app.repo.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        status_dot(ui, ADD);
+                        ui.label(small("Vigilando cambios".into(), MUTED));
+                    });
+                    let secs = app.last_refresh.elapsed().as_secs();
+                    let ago = if secs == 0 { "ahora".to_string() } else { format!("hace {secs} s") };
+                    ui.label(small(format!("Actualizado {ago}"), MUTED));
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(small(
+                        "j / k  fichero · n / p  bloque · v  vista".into(),
+                        MUTED,
+                    ));
+                    if let Some(l) = &app.loaded {
+                        ui.label(small(l.language.clone(), MUTED));
+                    }
+                });
+            });
+        });
+}
+
+fn status_dot(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 6.0, color.gamma_multiply(0.18));
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+pub fn logo(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let painter = ui.painter();
+    // Diagonal accent gradient (top-left violet → bottom-right blue).
+    let mut mesh = egui::Mesh::default();
+    let r = rect;
+    let mid = ACCENT.lerp_to_gamma(ACCENT_2, 0.5);
+    mesh.colored_vertex(r.left_top(), ACCENT);
+    mesh.colored_vertex(r.right_top(), mid);
+    mesh.colored_vertex(r.right_bottom(), ACCENT_2);
+    mesh.colored_vertex(r.left_bottom(), mid);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+    // Round the corners by painting background-colored corner masks.
+    painter.rect_stroke(
+        rect.expand(2.0),
+        CornerRadius::same((size * 0.27 + 2.0) as u8),
+        Stroke::new(4.5, PANEL),
+        egui::StrokeKind::Middle,
+    );
+    painter.text(
+        pos2(rect.center().x, rect.center().y + size * 0.02),
+        Align2::CENTER_CENTER,
+        "Δ",
+        egui::FontId::proportional(size * 0.55),
+        BG,
+    );
+}
+
+fn branch_pill(ui: &mut Ui, branch: &str) {
+    Frame::new()
+        .fill(PANEL_2)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(13))
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 3.5, ACCENT);
+                ui.label(RichText::new(branch).font(theme::mono(12.0)).color(TEXT));
+            });
+        });
+}
+
+/// Path with the home directory shown as `~`.
+fn tilde(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home) = home {
+        if let Ok(rest) = path.strip_prefix(&home) {
+            return format!("~/{}", rest.display());
+        }
+    }
+    path.display().to_string()
+}
