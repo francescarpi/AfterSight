@@ -413,7 +413,7 @@ impl App {
         self.worker.request_diff(root, file, self.scope, known, false);
     }
 
-    /// Load the files around the selection in advance so j/k feels instant.
+    /// Load the files around the selection in advance so ⌃J/⌃K feels instant.
     fn prefetch_neighbours(&mut self) {
         let Some(root) = self.repo.clone() else { return };
         let visible = self.visible_files();
@@ -488,6 +488,14 @@ impl App {
         self.fonts.update(ctx, self.settings.ui_font.as_deref(), self.settings.code_font.as_deref());
     }
 
+    /// Scrolls the diff up or down by a few rows (`dir` is 1 or -1).
+    fn scroll_vertically(&mut self, dir: f32) {
+        let step = theme::row_h() * 3.0;
+        let max = (self.scroll.content_h - self.scroll.viewport_h).max(0.0);
+        let from = self.pending_scroll.unwrap_or(self.scroll.offset);
+        self.pending_scroll = Some((from + dir * step).clamp(0.0, max));
+    }
+
     /// Scrolls the diff sideways by about ten characters (`dir` is 1 or -1).
     fn scroll_horizontally(&mut self, dir: f32) {
         let step = theme::code_px() * 6.0;
@@ -523,11 +531,17 @@ impl App {
                 }
                 return;
             }
+            if i.consume_key(Modifiers::CTRL, Key::J) {
+                actions.push("next-file");
+            }
+            if i.consume_key(Modifiers::CTRL, Key::K) {
+                actions.push("prev-file");
+            }
             for (key, action) in [
-                (Key::J, "next-file"),
-                (Key::ArrowDown, "next-file"),
-                (Key::K, "prev-file"),
-                (Key::ArrowUp, "prev-file"),
+                (Key::J, "scroll-down"),
+                (Key::ArrowDown, "scroll-down"),
+                (Key::K, "scroll-up"),
+                (Key::ArrowUp, "scroll-up"),
                 (Key::N, "next-hunk"),
                 (Key::P, "prev-hunk"),
                 (Key::L, "scroll-right"),
@@ -551,6 +565,8 @@ impl App {
                 "unfocus" => ctx.memory_mut(|m| m.stop_text_input()),
                 "next-file" => self.move_selection(1),
                 "prev-file" => self.move_selection(-1),
+                "scroll-down" => self.scroll_vertically(1.0),
+                "scroll-up" => self.scroll_vertically(-1.0),
                 "scroll-right" => self.scroll_horizontally(1.0),
                 "scroll-left" => self.scroll_horizontally(-1.0),
                 "next-hunk" => self.jump_hunk(true),

@@ -52,8 +52,9 @@ cargo run --release                    # no path: asks for a folder on start
 
 | Key | Action |
 |---|---|
-| `j` / `k` (or `↓` / `↑`) | Next / previous file |
+| `Ctrl+J` / `Ctrl+K` | Next / previous file |
 | `n` / `p` | Next / previous hunk |
+| `j` / `k` (or `↓` / `↑`) | Scroll the diff down / up |
 | `h` / `l` (or `←` / `→`) | Scroll the diff left / right |
 | `r` | Mark the file as reviewed (and jump to the next one to review) |
 | `v` | Toggle unified / side-by-side view |
