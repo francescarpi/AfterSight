@@ -106,6 +106,8 @@ fn file_header(app: &mut App, ui: &mut Ui) {
     let Some(file) = app.selected_file().cloned() else { return };
     let hunks = app.hunk_rows().len();
     let current = app.current_hunk();
+    let reviewed = app.reviews.is_reviewed(&file);
+    let changed = app.reviews.changed_since_review(&file);
     egui::Panel::top("file-header")
         .exact_size(50.0)
         .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 0)))
@@ -126,9 +128,16 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                     ui.label(RichText::new(format!("← {orig}")).font(theme::mono(12.0)).color(MUTED));
                 }
                 ui.label(widgets::stats_job(file.stats(app.scope), 12.0));
+                if changed {
+                    changed_pill(ui);
+                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::review_toggle(ui, reviewed).clicked() {
+                        app.toggle_reviewed(&file.path);
+                    }
+                    ui.add_space(6.0);
                     if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
                         ui.ctx().copy_text(file.path.clone());
                     }
@@ -146,6 +155,19 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
+}
+
+/// Amber "changed since review" tag.
+fn changed_pill(ui: &mut Ui) {
+    Frame::new()
+        .fill(MODIFIED.gamma_multiply(0.12))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new("Changed since review").font(theme::ui_font(11.5)).color(MODIFIED));
+        })
+        .response
+        .on_hover_text("You marked this file as reviewed, but it has changed since.");
 }
 
 fn hunk_header(painter: &Painter, rect: Rect, diff: &FileDiff, h: usize) {

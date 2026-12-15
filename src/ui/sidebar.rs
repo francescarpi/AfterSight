@@ -1,4 +1,5 @@
-//! File list: filter, scope tabs, tree and last commit.
+//! File list: filter, scope tabs, review progress, the "to review" and "reviewed"
+//! sections (each a folder tree) and the last commit.
 
 use eframe::egui::{
     self, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, TextWrapMode, Ui, pos2,
@@ -13,9 +14,27 @@ use crate::theme::{self, *};
 use crate::widgets::{self, SHORTCUT_MOD};
 
 enum TreeRow {
-    Folder { dir: String, collapsed: bool },
-    File { path: String, name: String, kind: Kind, stats: Option<Stats>, indent: bool },
+    Section { reviewed: bool, count: usize, collapsed: bool },
+    /// Shown under an empty "to review" section.
+    AllReviewed,
+    /// `key` is unique per section, so a folder collapses in one section only.
+    Folder { key: String, dir: String, collapsed: bool },
+    File(FileRow),
 }
+
+struct FileRow {
+    path: String,
+    name: String,
+    kind: Kind,
+    stats: Option<Stats>,
+    indent: bool,
+    reviewed: bool,
+    /// It was reviewed, then changed: needs another look.
+    changed: bool,
+}
+
+const TODO_KEY: &str = "§todo";
+const DONE_KEY: &str = "§done";
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     egui::Panel::left("sidebar")
@@ -71,6 +90,11 @@ fn header(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
+            let (done, total) = app.review_progress();
+            if total > 0 {
+                ui.add_space(12.0);
+                review_progress(ui, done, total);
+            }
         });
 }
 
@@ -97,6 +121,22 @@ fn tab(ui: &mut Ui, label: &str, count: usize, on: bool) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// "3 of 7 reviewed" with a thin progress bar.
+fn review_progress(ui: &mut Ui, done: usize, total: usize) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 23.0), Sense::hover());
+    let painter = ui.painter();
+    let label = if done == total { "All reviewed".to_string() } else { format!("{done} of {total} reviewed") };
+    painter.text(rect.left_top(), Align2::LEFT_TOP, label, theme::ui_font(11.5), MUTED);
+    let pct = format!("{}%", done * 100 / total);
+    painter.text(rect.right_top(), Align2::RIGHT_TOP, pct, theme::mono(11.0), if done == total { ADD } else { FAINT });
+    let track = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom());
+    painter.rect_filled(track, CornerRadius::same(2), rgb(0x2a, 0x30, 0x40));
+    if done > 0 {
+        let fill = Rect::from_min_size(track.min, vec2(track.width() * done as f32 / total as f32, track.height()));
+        painter.rect_filled(fill, CornerRadius::same(2), ADD);
+    }
+}
+
 fn footer(app: &App, ui: &mut Ui) {
     let Some(head) = app.snapshot.as_ref().and_then(|s| s.head.clone()) else { return };
     egui::Panel::bottom("sidebar-footer")
@@ -114,24 +154,47 @@ fn footer(app: &App, ui: &mut Ui) {
 }
 
 fn build_rows(app: &App) -> Vec<TreeRow> {
+    let files = app.visible_files();
+    let (done, todo): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| app.reviews.is_reviewed(f));
     let mut rows = Vec::new();
-    let mut current_dir: Option<&str> = None;
-    for f in app.visible_files() {
-        let dir = f.dir();
-        if !dir.is_empty() && current_dir != Some(dir) {
-            rows.push(TreeRow::Folder { dir: dir.to_string(), collapsed: app.collapsed_dirs.contains(dir) });
-        }
-        current_dir = Some(dir);
-        if !dir.is_empty() && app.collapsed_dirs.contains(dir) {
+    if todo.is_empty() && done.is_empty() {
+        return rows;
+    }
+
+    for (reviewed, list, key) in [(false, &todo, TODO_KEY), (true, &done, DONE_KEY)] {
+        if reviewed && list.is_empty() {
             continue;
         }
-        rows.push(TreeRow::File {
-            path: f.path.clone(),
-            name: f.file_name().to_string(),
-            kind: f.kind(app.scope),
-            stats: f.stats(app.scope),
-            indent: !dir.is_empty(),
-        });
+        let collapsed = app.collapsed_dirs.contains(key);
+        rows.push(TreeRow::Section { reviewed, count: list.len(), collapsed });
+        if collapsed {
+            continue;
+        }
+        if list.is_empty() {
+            rows.push(TreeRow::AllReviewed);
+        }
+        let mut current_dir: Option<&str> = None;
+        for f in list {
+            let dir = f.dir();
+            let dir_key = format!("{key}:{dir}");
+            let dir_collapsed = app.collapsed_dirs.contains(&dir_key);
+            if !dir.is_empty() && current_dir != Some(dir) {
+                rows.push(TreeRow::Folder { key: dir_key, dir: dir.to_string(), collapsed: dir_collapsed });
+            }
+            current_dir = Some(dir);
+            if !dir.is_empty() && dir_collapsed {
+                continue;
+            }
+            rows.push(TreeRow::File(FileRow {
+                path: f.path.clone(),
+                name: f.file_name().to_string(),
+                kind: f.kind(app.scope),
+                stats: f.stats(app.scope),
+                indent: !dir.is_empty(),
+                reviewed,
+                changed: app.reviews.changed_since_review(f),
+            }));
+        }
     }
     rows
 }
@@ -144,10 +207,11 @@ fn tree(app: &mut App, ui: &mut Ui) {
 
     let rows = build_rows(app);
     let mut clicked_file = None;
-    let mut toggled_dir = None;
+    let mut toggled_key = None;
+    let mut toggled_review = None;
 
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         if rows.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
@@ -157,15 +221,24 @@ fn tree(app: &mut App, ui: &mut Ui) {
         }
         for row in &rows {
             match row {
-                TreeRow::Folder { dir, collapsed } => {
-                    if folder_row(ui, dir, *collapsed).clicked() {
-                        toggled_dir = Some(dir.clone());
+                TreeRow::Section { reviewed, count, collapsed } => {
+                    if section_row(ui, *reviewed, *count, *collapsed).clicked() {
+                        toggled_key = Some(if *reviewed { DONE_KEY } else { TODO_KEY }.to_string());
                     }
                 }
-                TreeRow::File { path, name, kind, stats, indent } => {
-                    let selected = app.selected.as_ref() == Some(path);
-                    if file_row(ui, name, *kind, *stats, *indent, selected).on_hover_text(path).clicked() {
-                        clicked_file = Some(path.clone());
+                TreeRow::AllReviewed => all_reviewed_row(ui),
+                TreeRow::Folder { key, dir, collapsed } => {
+                    if folder_row(ui, dir, *collapsed).clicked() {
+                        toggled_key = Some(key.clone());
+                    }
+                }
+                TreeRow::File(file) => {
+                    let selected = app.selected.as_ref() == Some(&file.path);
+                    let (resp, check_clicked) = file_row(ui, file, selected);
+                    if check_clicked {
+                        toggled_review = Some(file.path.clone());
+                    } else if resp.on_hover_text(&file.path).clicked() {
+                        clicked_file = Some(file.path.clone());
                     }
                 }
             }
@@ -173,14 +246,55 @@ fn tree(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
     });
 
-    if let Some(dir) = toggled_dir {
-        if !app.collapsed_dirs.remove(&dir) {
-            app.collapsed_dirs.insert(dir);
+    if let Some(key) = toggled_key {
+        if !app.collapsed_dirs.remove(&key) {
+            app.collapsed_dirs.insert(key);
         }
+    }
+    if let Some(path) = toggled_review {
+        app.toggle_reviewed(&path);
     }
     if let Some(path) = clicked_file {
         app.select(path);
     }
+}
+
+fn section_row(ui: &mut Ui, reviewed: bool, count: usize, collapsed: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let inner = rect.shrink2(vec2(16.0, 0.0));
+    let painter = ui.painter();
+    let color = if resp.hovered() { TEXT } else { MUTED };
+    let icon = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
+    icons::paint(painter, Rect::from_center_size(pos2(inner.left() + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
+    let title = if reviewed { "REVIEWED" } else { "TO REVIEW" };
+    let r = painter.text(
+        pos2(inner.left() + 18.0, inner.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        theme::ui_font(10.5),
+        color,
+    );
+    painter.text(
+        pos2(r.right() + 7.0, inner.center().y),
+        Align2::LEFT_CENTER,
+        count.to_string(),
+        theme::mono(10.5),
+        if reviewed { ADD.gamma_multiply(0.8) } else { FAINT },
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn all_reviewed_row(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let x = rect.left() + 34.0;
+    paint_check(ui.painter(), pos2(x + 7.0, rect.center().y), true, false);
+    ui.painter().text(
+        pos2(x + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "All files reviewed",
+        theme::ui_font(12.5),
+        MUTED,
+    );
 }
 
 fn folder_row(ui: &mut Ui, dir: &str, collapsed: bool) -> egui::Response {
@@ -188,65 +302,99 @@ fn folder_row(ui: &mut Ui, dir: &str, collapsed: bool) -> egui::Response {
     let inner = rect.shrink2(vec2(16.0, 0.0));
     let color = if resp.hovered() { TEXT } else { MUTED };
     let icon = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(inner.left() + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
-    ui.painter().text(
-        pos2(inner.left() + 18.0, inner.center().y),
-        Align2::LEFT_CENTER,
-        dir,
-        theme::ui_font(12.0),
-        color,
-    );
+    let x = inner.left() + 14.0;
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
+    ui.painter().text(pos2(x + 18.0, inner.center().y), Align2::LEFT_CENTER, dir, theme::ui_font(12.0), color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn file_row(ui: &mut Ui, name: &str, kind: Kind, stats: Option<Stats>, indent: bool, selected: bool) -> egui::Response {
+/// Round check box: filled green with a tick when reviewed, an outline otherwise.
+fn paint_check(painter: &egui::Painter, center: egui::Pos2, reviewed: bool, hovered: bool) {
+    let r = 7.5;
+    if reviewed {
+        painter.circle_filled(center, r, if hovered { ADD.gamma_multiply(0.85) } else { ADD });
+        icons::paint(painter, Rect::from_center_size(center, vec2(11.0, 11.0)), Icon::Check, BG);
+    } else {
+        let color = if hovered { MUTED } else { FAINT };
+        painter.circle_stroke(center, r - 0.5, Stroke::new(1.3, color));
+        if hovered {
+            icons::paint(painter, Rect::from_center_size(center, vec2(10.0, 10.0)), Icon::Check, MUTED);
+        }
+    }
+}
+
+/// Returns the row's response and whether the review check box was clicked.
+fn file_row(ui: &mut Ui, file: &FileRow, selected: bool) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     if !ui.is_rect_visible(rect) {
-        return resp;
+        return (resp, false);
     }
-    let painter = ui.painter();
     let inner = rect.shrink2(vec2(8.0, 1.0));
+    let cy = inner.center().y;
+
+    // Review check box at the far right, with its own click area.
+    let check_center = pos2(inner.right() - 16.0, cy);
+    let check_rect = Rect::from_center_size(check_center, vec2(24.0, 24.0));
+    let check = ui.interact(check_rect, ui.scope_id().with(("review", &file.path)), Sense::click());
+    let tip = if file.reviewed { "Mark as not reviewed" } else { "Mark as reviewed (r)" };
+    let check = check.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    let painter = ui.painter();
     if selected {
         painter.rect_filled(inner, CornerRadius::same(7), SELECTED);
         let bar = Rect::from_min_size(pos2(inner.left(), inner.top() + 7.0), vec2(3.0, inner.height() - 14.0));
         painter.rect_filled(bar, CornerRadius::same(2), ACCENT);
-    } else if resp.hovered() {
+    } else if resp.hovered() || check.hovered() {
         painter.rect_filled(inner, CornerRadius::same(7), PANEL_2);
     }
+    paint_check(painter, check_center, file.reviewed, check.hovered());
 
-    let x0 = inner.left() + if indent { 26.0 } else { 8.0 };
-    let cy = inner.center().y;
-    widgets::paint_badge(painter, Rect::from_center_size(pos2(x0 + 9.0, cy), vec2(18.0, 18.0)), kind);
+    // Aligned with the folder name (in a folder) or the folder chevron (at the root).
+    let x0 = rect.left() + if file.indent { 40.0 } else { 22.0 };
+    let dim = |c: egui::Color32| if file.reviewed { c.gamma_multiply(0.55) } else { c };
+    let badge_rect = Rect::from_center_size(pos2(x0 + 9.0, cy), vec2(18.0, 18.0));
+    widgets::paint_badge(painter, badge_rect, file.kind);
+    if file.reviewed {
+        painter.rect_filled(badge_rect, CornerRadius::same(5), PANEL.gamma_multiply(0.5));
+    }
 
-    // Right side: "+a −d" and the bar.
-    let stats_galley = painter.layout_job(widgets::stats_job(stats, 11.0));
+    // Right side: "+a −d" and the bar, left of the check box.
+    let stats_galley = painter.layout_job(widgets::stats_job(file.stats, 11.0));
     let bar_w = 5.0 * 6.5 - 1.5;
-    let bar_x = inner.right() - 8.0 - bar_w;
-    widgets::paint_stat_bar(painter, pos2(bar_x, cy), stats);
+    let bar_x = check_center.x - 16.0 - bar_w;
+    widgets::paint_stat_bar(painter, pos2(bar_x, cy), file.stats);
     let stats_x = bar_x - 8.0 - stats_galley.size().x;
     let stats_size = stats_galley.size();
-    painter.galley(pos2(stats_x, cy - stats_size.y / 2.0), stats_galley, TEXT);
+    painter.galley(pos2(stats_x, cy - stats_size.y / 2.0), stats_galley, dim(TEXT));
 
     // File name, truncated with an ellipsis.
     let name_x = x0 + 28.0;
-    let deleted = kind == Kind::Deleted;
+    let deleted = file.kind == Kind::Deleted;
     let mut job = LayoutJob::single_section(
-        name.to_string(),
+        file.name.clone(),
         TextFormat {
             font_id: theme::ui_font(13.0),
-            color: if deleted { MUTED } else { TEXT },
+            color: if deleted || file.reviewed { MUTED } else { TEXT },
             strikethrough: if deleted { Stroke::new(1.0, FAINT) } else { Stroke::NONE },
             ..Default::default()
         },
     );
+    let dot_space = if file.changed { 14.0 } else { 0.0 };
     job.wrap = TextWrapping {
-        max_width: (stats_x - 10.0 - name_x).max(20.0),
+        max_width: (stats_x - 10.0 - name_x - dot_space).max(20.0),
         max_rows: 1,
         break_anywhere: true,
         overflow_character: Some('…'),
     };
     let galley = painter.layout_job(job);
-    let h = galley.size().y;
-    painter.galley(pos2(name_x, cy - h / 2.0), galley, TEXT);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let size = galley.size();
+    painter.galley(pos2(name_x, cy - size.y / 2.0), galley, TEXT);
+
+    let mut resp = resp;
+    if file.changed {
+        let dot = pos2(name_x + size.x + 9.0, cy);
+        painter.circle_filled(dot, 3.5, MODIFIED);
+        resp = resp.on_hover_text("Changed since you reviewed it");
+    }
+    (resp.on_hover_cursor(egui::CursorIcon::PointingHand), check.clicked())
 }

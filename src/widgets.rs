@@ -176,3 +176,36 @@ pub fn paint_stat_bar(painter: &egui::Painter, left_center: egui::Pos2, stats: O
     }
     N as f32 * (w + gap) - gap
 }
+
+/// "Reviewed" toggle for the file header: outlined when pending, green when reviewed.
+pub fn review_toggle(ui: &mut Ui, reviewed: bool) -> Response {
+    let font = theme::ui_font(12.5);
+    let color = if reviewed { ADD } else { TEXT };
+    let label = ui.painter().layout_no_wrap("Reviewed".to_owned(), font, color);
+    let key = ui.painter().layout_no_wrap("R".to_owned(), theme::mono(10.0), MUTED);
+    let size = vec2(12.0 + 15.0 + 8.0 + label.size().x + 8.0 + key.size().x + 8.0 + 10.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    let (fill, stroke) = if reviewed {
+        (ADD.gamma_multiply(if hovered { 0.18 } else { 0.12 }), ADD.gamma_multiply(0.5))
+    } else {
+        (if hovered { SEG_ON } else { PANEL_2 }, BORDER)
+    };
+    let painter = ui.painter();
+    painter.rect(rect, CornerRadius::same(8), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+
+    let c = pos2(rect.left() + 12.0 + 7.5, rect.center().y);
+    if reviewed {
+        painter.circle_filled(c, 7.5, ADD);
+        icons::paint(painter, Rect::from_center_size(c, vec2(11.0, 11.0)), Icon::Check, BG);
+    } else {
+        painter.circle_stroke(c, 7.0, Stroke::new(1.3, if hovered { TEXT } else { MUTED }));
+    }
+    let x = c.x + 7.5 + 8.0;
+    let lw = label.size().x;
+    painter.galley(pos2(x, rect.center().y - label.size().y / 2.0), label, color);
+    kbd_box(painter, pos2(x + lw + 8.0, rect.center().y), key);
+
+    let tip = if reviewed { "Mark as not reviewed (r)" } else { "Mark as reviewed and go to the next file (r)" };
+    response.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
+}

@@ -3,6 +3,7 @@ mod diff;
 mod git;
 mod highlight;
 mod icons;
+mod review;
 mod theme;
 mod ui;
 mod widgets;

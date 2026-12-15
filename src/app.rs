@@ -9,6 +9,7 @@ use eframe::egui;
 
 use crate::diff::Row;
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
+use crate::review::Reviews;
 use crate::ui;
 use crate::worker::{DiffKey, Event, LoadedDiff, Worker};
 
@@ -51,6 +52,7 @@ pub struct App {
     pub last_refresh: Instant,
     status_in_flight: bool,
     pub collapsed_dirs: std::collections::HashSet<String>,
+    pub reviews: Reviews,
 
     pub scroll: ScrollInfo,
     /// Scroll to this offset on the next frame.
@@ -80,6 +82,7 @@ impl App {
             last_refresh: Instant::now(),
             status_in_flight: false,
             collapsed_dirs: Default::default(),
+            reviews: Reviews::default(),
             scroll: ScrollInfo::default(),
             pending_scroll: None,
             focus_filter: false,
@@ -108,6 +111,7 @@ impl App {
         self.status_in_flight = false;
         match git::repo_root(path) {
             Ok(root) => {
+                self.reviews = Reviews::load(git::git_dir(&root).ok());
                 self.repo = Some(root);
                 self.error = None;
                 self.refresh();
@@ -144,6 +148,7 @@ impl App {
                     self.last_refresh = Instant::now();
                     match result {
                         Ok(snap) => {
+                            self.reviews.sync(&snap.files);
                             if self.snapshot.as_ref() != Some(&snap) {
                                 self.snapshot = Some(snap);
                             }
@@ -182,8 +187,9 @@ impl App {
 
     // ---------- file list ----------
 
-    /// Files visible in the sidebar (scope + filter), in tree order:
-    /// folders first (alphabetically), then files at the root.
+    /// Files visible in the sidebar (scope + filter), in display order: files still
+    /// to review first, then reviewed ones; within each, folders first
+    /// (alphabetically), then files at the root.
     pub fn visible_files(&self) -> Vec<&FileEntry> {
         let Some(snap) = &self.snapshot else { return Vec::new() };
         let needle = self.filter.to_lowercase();
@@ -193,9 +199,8 @@ impl App {
             .filter(|f| f.in_scope(self.scope))
             .filter(|f| needle.is_empty() || f.path.to_lowercase().contains(&needle))
             .collect();
-        files.sort_by(|a, b| {
-            (a.dir().is_empty(), a.dir(), a.file_name()).cmp(&(b.dir().is_empty(), b.dir(), b.file_name()))
-        });
+        let key = |f: &FileEntry| (self.reviews.is_reviewed(f), f.dir().is_empty(), f.dir().to_owned(), f.file_name().to_owned());
+        files.sort_by_cached_key(|f| key(f));
         files
     }
 
@@ -218,6 +223,39 @@ impl App {
             }
         }
         (n, total)
+    }
+
+    /// (reviewed, total) among the files of the current scope.
+    pub fn review_progress(&self) -> (usize, usize) {
+        let Some(snap) = &self.snapshot else { return (0, 0) };
+        let files: Vec<&FileEntry> = snap.files.iter().filter(|f| f.in_scope(self.scope)).collect();
+        (files.iter().filter(|f| self.reviews.is_reviewed(f)).count(), files.len())
+    }
+
+    /// Mark or unmark a file as reviewed. Marking the selected file moves the
+    /// selection to the next file still to review.
+    pub fn toggle_reviewed(&mut self, path: &str) {
+        let Some(file) = self.snapshot.as_ref().and_then(|s| s.files.iter().find(|f| f.path == path)).cloned() else {
+            return;
+        };
+        let reviewed = !self.reviews.is_reviewed(&file);
+        let next = if reviewed && self.selected.as_deref() == Some(path) {
+            let pending: Vec<String> = self
+                .visible_files()
+                .into_iter()
+                .filter(|f| !self.reviews.is_reviewed(f))
+                .map(|f| f.path.clone())
+                .collect();
+            pending.iter().position(|p| p == path).and_then(|i| {
+                pending.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| pending.get(j))).cloned()
+            })
+        } else {
+            None
+        };
+        self.reviews.set(&file, reviewed);
+        if let Some(next) = next {
+            self.select(next);
+        }
     }
 
     pub fn selected_file(&self) -> Option<&FileEntry> {
@@ -383,6 +421,7 @@ impl App {
                 (Key::N, "next-hunk"),
                 (Key::P, "prev-hunk"),
                 (Key::V, "toggle-view"),
+                (Key::R, "toggle-reviewed"),
             ] {
                 if i.consume_key(Modifiers::NONE, key) {
                     actions.push(action);
@@ -399,6 +438,11 @@ impl App {
                 "prev-file" => self.move_selection(-1),
                 "next-hunk" => self.jump_hunk(true),
                 "prev-hunk" => self.jump_hunk(false),
+                "toggle-reviewed" => {
+                    if let Some(path) = self.selected.clone() {
+                        self.toggle_reviewed(&path);
+                    }
+                }
                 "toggle-view" => {
                     self.view = match self.view {
                         ViewMode::Unified => ViewMode::Split,

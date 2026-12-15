@@ -32,6 +32,7 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 | `src/app.rs` | App state and non-drawing logic: selection, scope, diff cache, hunk jumps, shortcuts. |
 | `src/worker.rs` | Background threads: repository status and diff loading/highlighting. |
 | `src/git.rs` | Calls to the `git` CLI: status, numstat, branch, last commit, diff of one file. |
+| `src/review.rs` | "Reviewed" marks: fingerprints, invalidation and persistence. Has tests. |
 | `src/diff.rs` | Unified diff parser → hunks, lines, changed words and rows for the unified / side-by-side views. Has tests. |
 | `src/highlight.rs` | Syntax highlighting with syntect and our own theme. |
 | `src/theme.rs` | Color palette, fonts and egui style. |
@@ -80,8 +81,24 @@ cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highl
 - **Auto-refresh every 2 s** (`REFRESH_EVERY` in `app.rs`), by polling, in the background. If
   the selected file's diff did not change, it is not re-parsed and the scroll is kept.
 - If the selected file disappears, the first visible one gets selected.
-- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `j/k` (or arrows) file, `n/p` hunk, `v`
-  toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `j/k` (or arrows) file, `n/p` hunk, `r`
+  reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`.
+
+### Reviewed files
+- Every changed file can be marked as **reviewed**: `r`, the "Reviewed" button in the file
+  header, or the round check box on each sidebar row. Marking the selected file (any of the
+  three ways) selects the next file still to review (or the previous one if it was the last).
+  Marking another file from the sidebar leaves the selection alone.
+- The sidebar splits files into **TO REVIEW** and **REVIEWED** sections (each with its own
+  folder tree, both collapsible), with an "N of M reviewed" progress bar above. `j/k` follows
+  that order, so pending files come first.
+- A mark stores the file's **fingerprint**: hash of the file's blob in the base commit
+  (`git diff --raw`) plus its current content (size + mtime above 16 MB). If the fingerprint
+  changes, the mark is dropped and the file goes back to TO REVIEW with an amber "changed
+  since review" dot. Marks of files that are no longer changed are dropped too.
+- Marks are per file, not per scope, and are saved in `<git dir>/what-ia-did/reviewed`
+  (inside `.git`, so the working tree stays clean). The "changed since review" flag is kept in
+  memory only.
 
 ### Visual design
 - Reference: `design/ui-proposal-v1.png`. Dark theme, violet accent `#a78bfa`, green/red for

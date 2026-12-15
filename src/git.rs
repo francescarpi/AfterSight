@@ -1,6 +1,7 @@
 //! Thin wrapper over the `git` CLI.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -64,9 +65,26 @@ pub struct FileEntry {
     stats_all: Option<Stats>,
     stats_staged: Option<Stats>,
     stats_unstaged: Option<Stats>,
+    /// Identifies the exact change against HEAD: the file's blob in HEAD plus its
+    /// current content. If it changes, the diff the user reviewed is no longer valid.
+    pub fingerprint: u64,
 }
 
 impl FileEntry {
+    #[cfg(test)]
+    pub fn for_test(path: &str, fingerprint: u64) -> Self {
+        FileEntry {
+            path: path.to_string(),
+            orig_path: None,
+            x: ' ',
+            y: 'M',
+            stats_all: None,
+            stats_staged: None,
+            stats_unstaged: None,
+            fingerprint,
+        }
+    }
+
     pub fn is_untracked(&self) -> bool {
         self.x == '?'
     }
@@ -168,6 +186,9 @@ pub fn snapshot(root: &Path) -> Result<Snapshot, String> {
     let all = numstat(root, &["diff", "--numstat", "-z", "-M", &base]);
     let staged = numstat(root, &["diff", "--numstat", "-z", "-M", "--cached"]);
     let unstaged = numstat(root, &["diff", "--numstat", "-z"]);
+    let base_blobs = git_ok(root, &["diff", "--raw", "-z", "--no-abbrev", "-M", &base])
+        .map(|out| parse_raw(&out))
+        .unwrap_or_default();
 
     let mut files = Vec::new();
     let mut entries = status.split('\0').filter(|s| !s.is_empty());
@@ -196,7 +217,8 @@ pub fn snapshot(root: &Path) -> Result<Snapshot, String> {
                 unstaged.get(&path).copied().flatten(),
             )
         };
-        files.push(FileEntry { path, orig_path, x, y, stats_all, stats_staged, stats_unstaged });
+        let fingerprint = fingerprint(&root.join(&path), base_blobs.get(&path).map(String::as_str));
+        files.push(FileEntry { path, orig_path, x, y, stats_all, stats_staged, stats_unstaged, fingerprint });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -212,6 +234,50 @@ pub fn snapshot(root: &Path) -> Result<Snapshot, String> {
     });
 
     Ok(Snapshot { branch, head, files })
+}
+
+/// Path → blob id of the file in the base commit, from `git diff --raw -z --no-abbrev`.
+/// Records look like `:100644 100644 <src> <dst> M\0path\0` (renames carry two paths).
+fn parse_raw(out: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut parts = out.split('\0');
+    while let Some(header) = parts.next() {
+        let Some(header) = header.strip_prefix(':') else { continue };
+        let fields: Vec<&str> = header.split(' ').collect();
+        let (Some(src), Some(status)) = (fields.get(2), fields.get(4)) else { continue };
+        let path = if status.starts_with('R') || status.starts_with('C') {
+            let _old = parts.next();
+            parts.next()
+        } else {
+            parts.next()
+        };
+        if let Some(path) = path {
+            map.insert(path.to_string(), src.to_string());
+        }
+    }
+    map
+}
+
+/// Hash of the base blob id and the file's current content (or its absence).
+fn fingerprint(path: &Path, base_blob: Option<&str>) -> u64 {
+    /// Bigger files are identified by size and modification time instead of content.
+    const MAX_HASHED: u64 = 16 * 1024 * 1024;
+    let mut h = std::hash::DefaultHasher::new();
+    base_blob.hash(&mut h);
+    match std::fs::metadata(path) {
+        Err(_) => "<missing>".hash(&mut h),
+        Ok(meta) if meta.len() > MAX_HASHED => {
+            meta.len().hash(&mut h);
+            meta.modified().ok().hash(&mut h);
+        }
+        Ok(_) => std::fs::read(path).ok().hash(&mut h),
+    }
+    h.finish()
+}
+
+/// The repository's `.git` directory (works for worktrees too).
+pub fn git_dir(root: &Path) -> Result<PathBuf, String> {
+    git_ok(root, &["rev-parse", "--absolute-git-dir"]).map(|s| PathBuf::from(s.trim()))
 }
 
 /// Parse `git diff --numstat -z`. Binary files map to `None`.
@@ -279,4 +345,24 @@ pub fn file_diff(root: &Path, file: &FileEntry, scope: Scope) -> Result<String, 
     }
     args.push(&file.path);
     git_ok(root, &args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_raw_records() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let z = "0".repeat(40);
+        let out = format!(
+            ":100644 100644 {a} {z} M\0src/main.rs\0:100644 100644 {b} {z} R087\0old.rs\0new.rs\0:000000 100644 {z} {z} A\0added.rs\0"
+        );
+        let map = parse_raw(&out);
+        assert_eq!(map["src/main.rs"], a);
+        assert_eq!(map["new.rs"], b);
+        assert_eq!(map["added.rs"], z);
+        assert!(!map.contains_key("old.rs"));
+    }
 }
