@@ -195,6 +195,16 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   The "changed since review" chip shrinks to an amber dot when it would cut the file name.
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
   what is visible gets drawn and jumping to a hunk is arithmetic (`row × theme::row_h()`).
+- **Expanding folds** (the unchanged lines between hunks, before the first and after the
+  last): the diff thread also reads the file's new side (`git::new_side`: the index for
+  Staged, the working tree otherwise; only when the file exists on both sides) and highlights
+  all of it into `FileDiff::source`. That is sent as a second event, after the diff, and waits
+  for an idle moment, so big files do not delay the diff. `App` keeps how far each fold is
+  open per diff (`diff::Fold`, `down` lines from its top, `up` from its bottom) and caches
+  the rows built by `diff::layout` (`App::layout`), which every view, the minimap and the
+  hunk jumps use. Buttons sit in the hunk header's gutter: ↑ shows 20 lines above the hunk,
+  ↓ 20 below the previous one, ↕ all when 20 or fewer are left; a fully open fold drops the
+  header and the hunks join.
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word
   is highlighted by stripping the common prefix and suffix of each pair. Both halves share
   one horizontal scroll: the content is widened by what the longest line overflows a half,

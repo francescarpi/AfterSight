@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::app::{App, ScrollInfo, ViewMode};
-use crate::diff::{FileDiff, Line, LineKind, Row};
+use crate::diff::{EXPAND_STEP, Expand, FileDiff, Line, LineKind, Row};
 use crate::icons::{self, Icon};
 use crate::theme::{self, *};
 use crate::widgets;
@@ -49,6 +49,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let split = app.view == ViewMode::Split;
     let scroll = app.scroll;
+    let layout = app.layout.clone();
     let mut jump = None;
     egui::Panel::right("minimap")
         .exact_size(14.0)
@@ -56,14 +57,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .show_separator_line(false)
         .frame(Frame::new().fill(pal().panel))
         .show(ui, |ui| {
-            jump = minimap(ui, &loaded.diff, split, scroll);
+            jump = minimap(ui, &loaded.diff, &layout.rows, scroll);
         });
     if jump.is_some() {
         app.pending_scroll = jump;
     }
 
     let loaded = app.loaded.as_ref().expect("checked above");
-    let rows = loaded.diff.rows(split);
+    let rows = &layout.rows;
+    let mut expand = None;
     let char_w = ui.painter().layout_no_wrap("0".into(), theme::code(12.5), pal().text).size().x;
 
     let mut area = egui::ScrollArea::both().id_salt(("diff", split)).auto_shrink(false);
@@ -92,21 +94,52 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             // put) and just the code is shifted by the horizontal scroll.
             let scroll_x = (painter.clip_rect().left() - rect.left()).max(0.0);
             let visible = Rect::from_min_size(pos2(rect.left() + scroll_x, rect.top()), vec2(view_w, rect.height()));
+            let bar = if split { visible } else { rect };
             match *row {
                 Row::Gap => {}
-                Row::Hunk(h) => hunk_header(painter, if split { visible } else { rect }, &loaded.diff, h),
-                Row::Line(h, l) => unified_line(painter, rect, &loaded.diff.hunks[h].lines[l]),
+                Row::Hunk(h) => {
+                    hunk_header(ui.painter(), bar, &loaded.diff, h);
+                    let n = loaded.diff.hunks.len();
+                    expand = expand.or(fold_buttons(ui, bar, h, n, layout.hidden[h]));
+                }
+                Row::Fold(g) => {
+                    fold_bar(ui.painter(), bar, layout.hidden[g]);
+                    let n = loaded.diff.hunks.len();
+                    expand = expand.or(fold_buttons(ui, bar, g, n, layout.hidden[g]));
+                }
+                Row::Line(h, l) => {
+                    let line = &loaded.diff.hunks[h].lines[l];
+                    unified_line(painter, rect, line, line.old_no, line.new_no);
+                }
+                Row::Source { old, new } => {
+                    let line = &loaded.diff.source[new as usize - 1];
+                    if split {
+                        let (left, right, mid) = halves(visible);
+                        split_side(painter, left, Some((line, Some(old))), scroll_x);
+                        split_side(painter, right, Some((line, Some(new))), scroll_x);
+                        painter.vline(mid, visible.y_range(), Stroke::new(1.0, pal().border));
+                    } else {
+                        unified_line(painter, rect, line, Some(old), Some(new));
+                    }
+                }
                 Row::Pair(old, new) => {
-                    let mid = visible.center().x;
-                    let left = Rect::from_min_max(visible.min, pos2(mid, visible.max.y));
-                    let right = Rect::from_min_max(pos2(mid, visible.min.y), visible.max);
-                    split_side(painter, left, old.map(|i| loaded.diff.line(i)), true, scroll_x);
-                    split_side(painter, right, new.map(|i| loaded.diff.line(i)), false, scroll_x);
+                    let (left, right, mid) = halves(visible);
+                    let side = |i: Option<(usize, usize)>, old_side: bool| {
+                        i.map(|i| {
+                            let line = loaded.diff.line(i);
+                            (line, if old_side { line.old_no } else { line.new_no })
+                        })
+                    };
+                    split_side(painter, left, side(old, true), scroll_x);
+                    split_side(painter, right, side(new, false), scroll_x);
                     painter.vline(mid, visible.y_range(), Stroke::new(1.0, pal().border));
                 }
             }
         }
     });
+    if let Some((g, how)) = expand {
+        app.expand_fold(g, how);
+    }
     app.scroll = ScrollInfo {
         offset: out.state.clamped_offset().y,
         viewport_h: out.inner_rect.height(),
@@ -251,7 +284,6 @@ fn hunk_header(painter: &Painter, rect: Rect, diff: &FileDiff, h: usize) {
     painter.rect_filled(rect, CornerRadius::ZERO, pal().hunk_bg);
     painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal().hunk_line));
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal().hunk_line));
-    painter.text(pos2(rect.left() + num_w(), rect.center().y), Align2::CENTER_CENTER, "⋯", theme::code(12.0), pal().faint);
     let font = theme::code(12.0);
     let header = format!("@@ −{} +{} @@", hunk.old_start, hunk.new_start);
     let r = painter.text(
@@ -300,22 +332,85 @@ fn code(painter: &Painter, x: f32, cy: f32, line: &Line) {
     painter.galley(pos2(x, y), galley, pal().text);
 }
 
-fn unified_line(painter: &Painter, rect: Rect, line: &Line) {
+/// Left and right halves of a split row, and the x of the line between them.
+fn halves(visible: Rect) -> (Rect, Rect, f32) {
+    let mid = visible.center().x;
+    (Rect::from_min_max(visible.min, pos2(mid, visible.max.y)), Rect::from_min_max(pos2(mid, visible.min.y), visible.max), mid)
+}
+
+/// The bar after the last hunk while unchanged lines below it are hidden.
+fn fold_bar(painter: &Painter, rect: Rect, hidden: u32) {
+    painter.rect_filled(rect, CornerRadius::ZERO, pal().hunk_bg);
+    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal().hunk_line));
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal().hunk_line));
+    let word = if hidden == 1 { "line" } else { "lines" };
+    painter.text(
+        pos2(rect.left() + num_w() * 2.0 + sign_w(), rect.center().y),
+        Align2::LEFT_CENTER,
+        format!("{hidden} more {word}"),
+        theme::code(12.0),
+        pal().muted,
+    );
+}
+
+/// Expand buttons in the gutter of a hunk header (fold `g` is the one above hunk `g`) or
+/// of the bar after the last hunk (`g == hunks`). Returns the button clicked.
+fn fold_buttons(ui: &mut Ui, rect: Rect, g: usize, hunks: usize, hidden: u32) -> Option<(usize, Expand)> {
+    let gutter = Rect::from_min_size(rect.min, vec2(num_w() * 2.0, rect.height()));
+    if hidden == 0 {
+        ui.painter().text(gutter.center(), Align2::CENTER_CENTER, "⋯", theme::code(12.0), pal().faint);
+        return None;
+    }
+    // Small folds open in one go. Otherwise: lines above the hunk (up), lines below the
+    // previous hunk (down); the first fold has only "up", the last only "down".
+    let buttons: &[(Expand, Icon, &str)] = if hidden <= EXPAND_STEP {
+        &[(Expand::All, Icon::Expand, "Show all")]
+    } else if g == 0 {
+        &[(Expand::Up, Icon::ChevronUp, "Show more above")]
+    } else if g == hunks {
+        &[(Expand::Down, Icon::ChevronDown, "Show more below")]
+    } else {
+        &[(Expand::Up, Icon::ChevronUp, "Show more above"), (Expand::Down, Icon::ChevronDown, "Show more below")]
+    };
+    let w = gutter.width() / buttons.len() as f32;
+    let mut clicked = None;
+    for (i, &(how, icon, tip)) in buttons.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(gutter.left() + i as f32 * w, gutter.top()), vec2(w, gutter.height())).shrink(1.0);
+        let resp = ui
+            .interact(r, ui.scope_id().with(("fold", g, i)), Sense::click())
+            .on_hover_text(format!("{tip} ({} lines hidden)", hidden))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let color = if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(4), pal().accent.gamma_multiply(0.25));
+            pal().text
+        } else {
+            pal().muted
+        };
+        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(13.0, 13.0)), icon, color);
+        if resp.clicked() {
+            clicked = Some((g, how));
+        }
+    }
+    clicked
+}
+
+fn unified_line(painter: &Painter, rect: Rect, line: &Line, old_no: Option<u32>, new_no: Option<u32>) {
     let s = line_style(line.kind);
     let cy = rect.center().y;
     painter.rect_filled(rect, CornerRadius::ZERO, s.bg);
     let gutter = Rect::from_min_size(rect.min, vec2(num_w() * 2.0, rect.height()));
     painter.rect_filled(gutter, CornerRadius::ZERO, s.gutter);
-    number(painter, rect.left() + num_w(), cy, line.old_no, s.number);
-    number(painter, rect.left() + num_w() * 2.0, cy, line.new_no, s.number);
+    number(painter, rect.left() + num_w(), cy, old_no, s.number);
+    number(painter, rect.left() + num_w() * 2.0, cy, new_no, s.number);
     painter.text(pos2(rect.left() + num_w() * 2.0 + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::code(12.5), s.sign_color);
     code(painter, rect.left() + num_w() * 2.0 + sign_w(), cy, line);
 }
 
 /// One half of a split row. `scroll_x` shifts the code left; the gutter does not move.
-fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool, scroll_x: f32) {
+/// `line` comes with the number to show on this side.
+fn split_side(painter: &Painter, rect: Rect, line: Option<(&Line, Option<u32>)>, scroll_x: f32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let Some(line) = line else {
+    let Some((line, n)) = line else {
         painter.rect_filled(rect, CornerRadius::ZERO, pal().tint(4));
         return;
     };
@@ -323,7 +418,6 @@ fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool
     let cy = rect.center().y;
     painter.rect_filled(rect, CornerRadius::ZERO, s.bg);
     painter.rect_filled(Rect::from_min_size(rect.min, vec2(num_w(), rect.height())), CornerRadius::ZERO, s.gutter);
-    let n = if old_side { line.old_no } else { line.new_no };
     number(&painter, rect.left() + num_w(), cy, n, s.number);
     painter.text(pos2(rect.left() + num_w() + 2.0, cy), Align2::LEFT_CENTER, s.sign, theme::code(12.5), s.sign_color);
     let code_x = rect.left() + num_w() + sign_w();
@@ -333,11 +427,10 @@ fn split_side(painter: &Painter, rect: Rect, line: Option<&Line>, old_side: bool
 }
 
 /// Overview of all changes; click or drag to scroll. Returns a new scroll offset.
-fn minimap(ui: &mut Ui, diff: &FileDiff, split: bool, scroll: ScrollInfo) -> Option<f32> {
+fn minimap(ui: &mut Ui, diff: &FileDiff, rows: &[Row], scroll: ScrollInfo) -> Option<f32> {
     let rect = ui.max_rect();
     let painter = ui.painter();
     painter.vline(rect.left(), rect.y_range(), Stroke::new(1.0, pal().border));
-    let rows = diff.rows(split);
     if rows.is_empty() {
         return None;
     }

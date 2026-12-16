@@ -347,6 +347,17 @@ pub fn file_diff(root: &Path, file: &FileEntry, scope: Scope) -> Result<String, 
     git_ok(root, &args)
 }
 
+/// The new side of a file as `scope` sees it: the index for Staged, the working tree
+/// otherwise. Used to show unchanged lines around the hunks.
+pub fn new_side(root: &Path, path: &str, scope: Scope) -> Result<String, String> {
+    match scope {
+        Scope::Staged => git_ok(root, &["show", &format!(":{path}")]),
+        Scope::All | Scope::Unstaged => std::fs::read(root.join(path))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

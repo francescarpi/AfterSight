@@ -10,7 +10,7 @@ use std::str::FromStr;
 use syntect::highlighting::{Color, ScopeSelectors, Style, StyleModifier, Theme, ThemeItem, ThemeSettings};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
-use crate::diff::{FileDiff, LineKind};
+use crate::diff::{FileDiff, Line, LineKind};
 use crate::theme;
 
 /// Above this many lines we skip syntax highlighting to stay responsive.
@@ -46,6 +46,27 @@ impl Highlighter {
     /// Human-readable language name for the status bar.
     pub fn language(&self, path: &str, diff: &FileDiff) -> String {
         self.syntax_for(path, first_line(diff)).name.clone()
+    }
+
+    /// Every line of a whole file, highlighted, as context lines numbered from 1.
+    pub fn highlight_source(&self, text: &str, path: &str) -> Vec<Line> {
+        let font = theme::code(12.5);
+        let raw: Vec<&str> = text.lines().collect();
+        let plain = raw.len() > MAX_HIGHLIGHT_LINES;
+        let syntax = self.syntax_for(path, raw.first().copied());
+        let code_theme = code_theme();
+        let mut state = HighlightLines::new(syntax, &code_theme);
+        raw.iter()
+            .enumerate()
+            .map(|(i, raw)| {
+                let text = raw.replace('\t', "    ");
+                let with_newline = format!("{text}\n");
+                let ranges =
+                    if plain { Vec::new() } else { state.highlight_line(&with_newline, &self.syntaxes).unwrap_or_default() };
+                let job = build_job(&text, &ranges, None, Color32::TRANSPARENT, &font);
+                Line { kind: LineKind::Context, old_no: None, new_no: Some(i as u32 + 1), text, emph: None, job }
+            })
+            .collect()
     }
 
     /// Fill `line.job` for every line in the diff.
@@ -204,6 +225,10 @@ mod bench {
             let t = Instant::now();
             h.highlight(&mut d, path);
             eprintln!("{path}: {} lines, parse {:?}, highlight {:?}", d.line_count(), tp, t.elapsed());
+            let text = std::fs::read_to_string(root.join(path)).unwrap();
+            let t = Instant::now();
+            let source = h.highlight_source(&text, path);
+            eprintln!("{path}: whole file, {} lines, highlight {:?}", source.len(), t.elapsed());
         }
         let _ = snap;
     }

@@ -126,8 +126,12 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
         }
     };
 
+    // Diffs whose whole file (for expanding folds) is still to be highlighted. It can take
+    // a while on big files, so the diff is sent first and this waits for an idle moment.
+    let mut sources: VecDeque<(PathBuf, Scope, Arc<LoadedDiff>)> = VecDeque::new();
+
     loop {
-        if pending.is_empty() {
+        if pending.is_empty() && sources.is_empty() {
             match rx.recv() {
                 Ok(job) => add(&mut pending, job),
                 Err(_) => return,
@@ -136,31 +140,54 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
         while let Ok(job) = rx.try_recv() {
             add(&mut pending, job);
         }
-        let Some(job) = pending.pop_front() else { continue };
-        let key = job.key();
-        let root = job.root.clone();
 
-        let event = match git::file_diff(&job.root, &job.file, job.scope) {
-            Err(e) => Event::Diff { root, key, result: Err(e) },
-            Ok(raw) => {
-                let raw_hash = hash(&raw);
-                if job.known_hash == Some(raw_hash) {
-                    // Identical to what the UI already shows: nothing to send.
-                    continue;
-                } else {
+        let event = if let Some(job) = pending.pop_front() {
+            let key = job.key();
+            let root = job.root.clone();
+            match git::file_diff(&job.root, &job.file, job.scope) {
+                Err(e) => Event::Diff { root, key, result: Err(e) },
+                Ok(raw) => {
+                    let raw_hash = hash(&raw);
+                    if job.known_hash == Some(raw_hash) {
+                        // Identical to what the UI already shows: nothing to send.
+                        continue;
+                    }
                     let style = crate::theme::style_gen();
                     let mut parsed = diff::parse(&raw);
                     highlighter.highlight(&mut parsed, &key.path);
-                    let loaded = LoadedDiff {
+                    let loaded = Arc::new(LoadedDiff {
                         language: highlighter.language(&key.path, &parsed),
                         key: key.clone(),
                         raw_hash,
                         diff: parsed,
                         style,
-                    };
-                    Event::Diff { root, key, result: Ok(Arc::new(loaded)) }
+                    });
+                    // An older version of this diff must not overwrite this one.
+                    sources.retain(|(_, _, l)| l.key != key);
+                    if diff::has_both_sides(&loaded.diff) {
+                        let entry = (root.clone(), job.scope, loaded.clone());
+                        if job.prefetch { sources.push_back(entry) } else { sources.push_front(entry) }
+                    }
+                    Event::Diff { root, key, result: Ok(loaded) }
                 }
             }
+        } else if let Some((root, scope, loaded)) = sources.pop_front() {
+            let Ok(text) = git::new_side(&root, &loaded.key.path, scope) else { continue };
+            let mut diff = loaded.diff.clone();
+            diff.source = highlighter.highlight_source(&text, &loaded.key.path);
+            let longest = diff.source.iter().map(|l| l.text.chars().count()).max().unwrap_or(0);
+            diff.max_chars = diff.max_chars.max(longest);
+            let key = loaded.key.clone();
+            let with_source = LoadedDiff {
+                key: key.clone(),
+                raw_hash: loaded.raw_hash,
+                diff,
+                language: loaded.language.clone(),
+                style: loaded.style,
+            };
+            Event::Diff { root, key, result: Ok(Arc::new(with_source)) }
+        } else {
+            continue;
         };
         if tx.send(event).is_err() {
             return;

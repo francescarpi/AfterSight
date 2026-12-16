@@ -12,6 +12,8 @@ pub enum Icon {
     ChevronUp,
     ChevronDown,
     ChevronRight,
+    /// Up and down chevrons: "expand all".
+    Expand,
     Copy,
     Check,
     Gear,
@@ -31,6 +33,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::ChevronDown => {
             painter.line(vec![p(6.0, 9.0), p(12.0, 15.0), p(18.0, 9.0)], stroke);
+        }
+        Icon::Expand => {
+            painter.line(vec![p(7.0, 9.5), p(12.0, 4.5), p(17.0, 9.5)], stroke);
+            painter.line(vec![p(7.0, 14.5), p(12.0, 19.5), p(17.0, 14.5)], stroke);
         }
         Icon::ChevronRight => {
             painter.line(vec![p(9.0, 6.0), p(15.0, 12.0), p(9.0, 18.0)], stroke);

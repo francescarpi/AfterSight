@@ -35,11 +35,44 @@ pub struct Hunk {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Gap,
+    /// A hunk header; it also holds the buttons that expand the fold above it.
     Hunk(usize),
     /// Unified view: (hunk, line).
     Line(usize, usize),
     /// Split view: old side and new side, each (hunk, line).
     Pair(Option<(usize, usize)>, Option<(usize, usize)>),
+    /// An unchanged line outside the hunks, revealed by expanding a fold.
+    Source { old: u32, new: u32 },
+    /// The fold after the last hunk (its expand bar).
+    Fold(usize),
+}
+
+/// Lines revealed in one fold (the unchanged lines between two hunks, or before the
+/// first / after the last one): `down` from its top, `up` from its bottom.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fold {
+    pub down: u32,
+    pub up: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expand {
+    Up,
+    Down,
+    All,
+}
+
+/// Lines revealed per click on an expand button.
+pub const EXPAND_STEP: u32 = 20;
+
+/// The rows of a diff for one view, with the folds expanded as asked.
+#[derive(Debug, Clone, Default)]
+pub struct Layout {
+    pub rows: Vec<Row>,
+    /// Row where each hunk starts (its header, or its first line once merged).
+    pub hunk_rows: Vec<usize>,
+    /// Lines still hidden in each fold (`hunks.len() + 1` of them).
+    pub hidden: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -48,15 +81,12 @@ pub struct FileDiff {
     pub binary: bool,
     /// Longest line, in chars (for horizontal scrolling).
     pub max_chars: usize,
-    pub unified: Vec<Row>,
-    pub split: Vec<Row>,
+    /// The whole new side of the file, highlighted, to expand folds from. Empty when the
+    /// file was added or deleted (the diff already shows all of it) or could not be read.
+    pub source: Vec<Line>,
 }
 
 impl FileDiff {
-    pub fn rows(&self, split: bool) -> &[Row] {
-        if split { &self.split } else { &self.unified }
-    }
-
     pub fn line(&self, (h, l): (usize, usize)) -> &Line {
         &self.hunks[h].lines[l]
     }
@@ -112,8 +142,12 @@ pub fn parse(text: &str) -> FileDiff {
     for hunk in &mut diff.hunks {
         mark_changed_words(&mut hunk.lines);
     }
-    build_rows(&mut diff);
     diff
+}
+
+/// Whether the file exists on both sides, so unchanged lines can be shown around hunks.
+pub fn has_both_sides(diff: &FileDiff) -> bool {
+    diff.hunks.first().is_some_and(|h| h.old_start > 0 && h.new_start > 0)
 }
 
 /// `rest` is what follows the leading "@@": " -a,b +c,d @@ context".
@@ -191,23 +225,112 @@ fn changed_ranges(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> 
     Some((ro, rn))
 }
 
-fn build_rows(diff: &mut FileDiff) {
-    let mut unified = vec![Row::Gap];
-    let mut split = vec![Row::Gap];
-    for (h, hunk) in diff.hunks.iter().enumerate() {
-        if h > 0 {
-            unified.push(Row::Gap);
-            split.push(Row::Gap);
-        }
-        unified.push(Row::Hunk(h));
-        split.push(Row::Hunk(h));
-        unified.extend((0..hunk.lines.len()).map(|l| Row::Line(h, l)));
+/// A fold in new-side line numbers: `start..=end` (empty when `end < start`), and the
+/// offset from new to old line numbers inside it.
+#[derive(Debug, Clone, Copy)]
+struct FoldRange {
+    start: u32,
+    end: u32,
+    delta: i64,
+}
 
+impl FoldRange {
+    fn size(&self) -> u32 {
+        (self.end + 1).saturating_sub(self.start)
+    }
+
+    fn row(&self, new: u32) -> Row {
+        Row::Source { old: (new as i64 + self.delta) as u32, new }
+    }
+}
+
+/// (old, new) line numbers of the last line before the hunk and the first one after it.
+fn hunk_edges(h: &Hunk) -> ((i64, i64), (i64, i64)) {
+    let first = |f: fn(&Line) -> Option<u32>| h.lines.iter().find_map(f);
+    let last = |f: fn(&Line) -> Option<u32>| h.lines.iter().rev().find_map(f);
+    let (os, ns) = (h.old_start as i64, h.new_start as i64);
+    // A side with no lines in the hunk sits right after its `start` line.
+    let before = (first(|l| l.old_no).map_or(os, |n| n as i64 - 1), first(|l| l.new_no).map_or(ns, |n| n as i64 - 1));
+    let after = (last(|l| l.old_no).map_or(os + 1, |n| n as i64 + 1), last(|l| l.new_no).map_or(ns + 1, |n| n as i64 + 1));
+    (before, after)
+}
+
+/// The folds of a diff (`hunks.len() + 1`), or `None` for each when there is no source to
+/// fill them from (or it does not match the diff).
+fn fold_ranges(diff: &FileDiff) -> Vec<Option<FoldRange>> {
+    let n = diff.hunks.len();
+    let len = diff.source.len() as i64;
+    (0..=n)
+        .map(|g| {
+            if len == 0 || n == 0 {
+                return None;
+            }
+            let start = if g == 0 { 1 } else { hunk_edges(&diff.hunks[g - 1]).1.1 };
+            let (end, delta) = if g == n {
+                let (old, new) = hunk_edges(&diff.hunks[n - 1]).1;
+                (len, old - new)
+            } else {
+                let (old, new) = hunk_edges(&diff.hunks[g]).0;
+                (new, old - new)
+            };
+            (start >= 1 && end <= len && end >= start - 1)
+                .then(|| FoldRange { start: start as u32, end: end as u32, delta })
+        })
+        .collect()
+}
+
+/// Rows for the unified (`split == false`) or side-by-side view, with each fold expanded
+/// as `folds` says (missing entries count as closed).
+pub fn layout(diff: &FileDiff, folds: &[Fold], split: bool) -> Layout {
+    let ranges = fold_ranges(diff);
+    let mut rows = vec![Row::Gap];
+    let mut hunk_rows = Vec::new();
+    let mut hidden = Vec::new();
+
+    // Lines of fold `g` shown from its top and from its bottom, and whether it is fully
+    // open (the hunks around it then join up).
+    let open = |g: usize| -> (u32, u32, u32, bool) {
+        let Some(r) = ranges[g] else { return (0, 0, 0, false) };
+        let f = folds.get(g).copied().unwrap_or_default();
+        let size = r.size();
+        let down = f.down.min(size);
+        let up = f.up.min(size - down);
+        let left = size - down - up;
+        (down, up, left, size > 0 && left == 0)
+    };
+
+    for (h, hunk) in diff.hunks.iter().enumerate() {
+        let (down, up, left, merged) = open(h);
+        hidden.push(left);
+        if let Some(r) = ranges[h] {
+            if merged {
+                rows.extend((r.start..=r.end).map(|n| r.row(n)));
+            } else {
+                rows.extend((r.start..r.start + down).map(|n| r.row(n)));
+            }
+        }
+        if !merged {
+            if h > 0 {
+                rows.push(Row::Gap);
+            }
+            hunk_rows.push(rows.len());
+            rows.push(Row::Hunk(h));
+            if let Some(r) = ranges[h] {
+                rows.extend((r.end + 1 - up..=r.end).map(|n| r.row(n)));
+            }
+        } else {
+            hunk_rows.push(rows.len());
+        }
+
+        if !split {
+            rows.extend((0..hunk.lines.len()).map(|l| Row::Line(h, l)));
+            continue;
+        }
         let mut i = 0;
         let lines = &hunk.lines;
         while i < lines.len() {
             if lines[i].kind == LineKind::Context {
-                split.push(Row::Pair(Some((h, i)), Some((h, i))));
+                rows.push(Row::Pair(Some((h, i)), Some((h, i))));
                 i += 1;
                 continue;
             }
@@ -221,17 +344,35 @@ fn build_rows(diff: &mut FileDiff) {
             }
             let (dels, adds) = (add_start - del_start, i - add_start);
             for k in 0..dels.max(adds) {
-                split.push(Row::Pair(
+                rows.push(Row::Pair(
                     (k < dels).then_some((h, del_start + k)),
                     (k < adds).then_some((h, add_start + k)),
                 ));
             }
         }
     }
-    unified.push(Row::Gap);
-    split.push(Row::Gap);
-    diff.unified = unified;
-    diff.split = split;
+
+    // The fold after the last hunk only opens downwards.
+    let last = diff.hunks.len();
+    let (down, _, left, _) = open(last);
+    hidden.push(left);
+    if let Some(r) = ranges[last] {
+        rows.extend((r.start..r.start + down).map(|n| r.row(n)));
+        if left > 0 {
+            rows.push(Row::Fold(last));
+        }
+    }
+    rows.push(Row::Gap);
+    Layout { rows, hunk_rows, hidden }
+}
+
+/// Apply one click on an expand button of fold `g` to `fold`.
+pub fn expand(fold: &mut Fold, hidden: u32, how: Expand) {
+    match how {
+        Expand::Down => fold.down += hidden.min(EXPAND_STEP),
+        Expand::Up => fold.up += hidden.min(EXPAND_STEP),
+        Expand::All => fold.down += hidden,
+    }
 }
 
 #[cfg(test)]
@@ -275,10 +416,70 @@ mod tests {
     #[test]
     fn split_rows_pair_changes() {
         let d = parse(SAMPLE);
+        let rows = layout(&d, &[], true).rows;
         // Gap, Hunk, ctx, (del|add), (-|add), ctx, Gap
-        assert_eq!(d.split.len(), 7);
-        assert_eq!(d.split[3], Row::Pair(Some((0, 1)), Some((0, 2))));
-        assert_eq!(d.split[4], Row::Pair(None, Some((0, 3))));
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[3], Row::Pair(Some((0, 1)), Some((0, 2))));
+        assert_eq!(rows[4], Row::Pair(None, Some((0, 3))));
+    }
+
+    /// Two hunks in a 60-line file, with `source` filled like the worker does.
+    fn two_hunks() -> FileDiff {
+        let text = "@@ -10,3 +10,3 @@
+ a
+-b
++B
+ c
+@@ -40,2 +40,3 @@
+ x
++y
+ z
+";
+        let mut d = parse(text);
+        d.source = (1..=61)
+            .map(|n| Line {
+                kind: LineKind::Context,
+                old_no: None,
+                new_no: Some(n),
+                text: format!("line {n}"),
+                emph: None,
+                job: LayoutJob::default(),
+            })
+            .collect();
+        d
+    }
+
+    #[test]
+    fn folds_closed() {
+        let d = two_hunks();
+        let l = layout(&d, &[], false);
+        // Before hunk 0: lines 1..=9. Between: 13..=39. After: 43..=61.
+        assert_eq!(l.hidden, vec![9, 27, 19]);
+        assert_eq!(l.rows[0], Row::Gap);
+        assert_eq!(l.rows[1], Row::Hunk(0));
+        assert_eq!(l.rows.iter().filter(|r| matches!(r, Row::Source { .. })).count(), 0);
+        assert_eq!(l.rows[l.rows.len() - 2], Row::Fold(2));
+    }
+
+    #[test]
+    fn folds_expand_and_merge() {
+        let d = two_hunks();
+        let mut folds = vec![Fold::default(); 3];
+        expand(&mut folds[1], 27, Expand::Down);
+        expand(&mut folds[1], 7, Expand::Up);
+        expand(&mut folds[2], 19, Expand::Down);
+        let l = layout(&d, &folds, false);
+        assert_eq!(l.hidden, vec![9, 0, 0]);
+        let sources: Vec<(u32, u32)> =
+            l.rows.iter().filter_map(|r| if let Row::Source { old, new } = r { Some((*old, *new)) } else { None }).collect();
+        // Fold 1 fully open (13..=39), the second hunk has no header any more.
+        assert_eq!(sources.first(), Some(&(13, 13)));
+        assert_eq!(sources[26], (39, 39));
+        assert!(!l.rows.contains(&Row::Hunk(1)));
+        // After the last hunk: new 43 is old 42 (the hunk added one line).
+        assert_eq!(sources[27], (42, 43));
+        assert_eq!(sources.last(), Some(&(60, 61)));
+        assert!(!l.rows.iter().any(|r| matches!(r, Row::Fold(_))));
     }
 
     #[test]

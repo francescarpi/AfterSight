@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::diff::Row;
+use crate::diff::{self, Expand, Fold, Layout};
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
 use crate::fonts::Fonts;
 use crate::review::Reviews;
@@ -90,6 +90,12 @@ pub struct App {
     cache: HashMap<DiffKey, Arc<LoadedDiff>>,
     /// Scroll offset per diff, restored when coming back to a file.
     scroll_memory: HashMap<DiffKey, f32>,
+    /// Expanded folds per diff (one entry per fold: `hunks + 1`).
+    folds: HashMap<DiffKey, Vec<Fold>>,
+    /// Rows of the selected diff in the current view, with its folds expanded.
+    pub layout: Arc<Layout>,
+    /// What `layout` was built from: diff, view, folds.
+    layout_for: Option<(usize, bool, Vec<Fold>)>,
     /// Show the folder dialog on the first frame.
     pub pick_on_start: bool,
     pub settings_open: bool,
@@ -126,6 +132,9 @@ impl App {
             worker: Worker::spawn(ctx.clone()),
             cache: HashMap::new(),
             scroll_memory: HashMap::new(),
+            folds: HashMap::new(),
+            layout: Arc::default(),
+            layout_for: None,
             pick_on_start: false,
             settings_open: false,
             settings_ui: Default::default(),
@@ -434,15 +443,42 @@ impl App {
         }
     }
 
+    /// Rebuild `layout` if the diff, the view or the expanded folds changed.
+    fn update_layout(&mut self) {
+        let split = self.view == ViewMode::Split;
+        let Some(loaded) = self.loaded.clone() else {
+            self.layout = Arc::default();
+            self.layout_for = None;
+            return;
+        };
+        let folds = self.folds_of(&loaded);
+        let key = (Arc::as_ptr(&loaded) as usize, split, folds);
+        if self.layout_for.as_ref() != Some(&key) {
+            self.layout = Arc::new(diff::layout(&loaded.diff, &key.2, split));
+            self.layout_for = Some(key);
+        }
+    }
+
+    /// The expanded folds of a diff (none if they were for a different set of hunks).
+    fn folds_of(&self, loaded: &LoadedDiff) -> Vec<Fold> {
+        let n = loaded.diff.hunks.len() + 1;
+        self.folds.get(&loaded.key).filter(|f| f.len() == n).cloned().unwrap_or_default()
+    }
+
+    /// An expand button of fold `g` was clicked.
+    pub fn expand_fold(&mut self, g: usize, how: Expand) {
+        let Some(loaded) = self.loaded.clone() else { return };
+        let Some(&hidden) = self.layout.hidden.get(g) else { return };
+        let mut folds = self.folds_of(&loaded);
+        folds.resize(loaded.diff.hunks.len() + 1, Fold::default());
+        diff::expand(&mut folds[g], hidden, how);
+        self.folds.insert(loaded.key.clone(), folds);
+        self.update_layout();
+    }
+
     /// Row indices where hunks start, in the current view.
     pub fn hunk_rows(&self) -> Vec<usize> {
-        let Some(l) = &self.loaded else { return Vec::new() };
-        l.diff
-            .rows(self.view == ViewMode::Split)
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| matches!(r, Row::Hunk(_)).then_some(i))
-            .collect()
+        self.layout.hunk_rows.clone()
     }
 
     /// 1-based index of the hunk at the top of the viewport.
@@ -587,7 +623,9 @@ impl App {
         // Wake up for auto-refresh and the "updated N s ago" label.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
 
+        self.update_layout();
         self.handle_keys(ui.ctx());
+        self.update_layout();
         ui::show(self, shared, ui);
     }
 }

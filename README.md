@@ -23,6 +23,8 @@ command line, so what you see is exactly what `git diff` shows.
 - **Three scopes**: *All* (working tree vs `HEAD`), *Staged* and *Unstaged* (including
   untracked files, shown as fully added).
 - **Unified and side-by-side views**, with the changed words highlighted inside each line.
+- **Expandable context**: the arrows on each hunk header (and under the last hunk) show 20
+  more unchanged lines above or below, like on GitHub; small gaps open in one click.
 - **Syntax highlighting** for about 200 languages (syntect with bat's syntax set: TypeScript,
   TSX, TOML, Dockerfile, Swift, Kotlin, Zig, Vue, Terraform…), detected by extension, file name
   or shebang.
