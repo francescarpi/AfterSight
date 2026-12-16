@@ -444,7 +444,7 @@ impl App {
     }
 
     /// Rebuild `layout` if the diff, the view or the expanded folds changed.
-    fn update_layout(&mut self) {
+    pub fn update_layout(&mut self) {
         let split = self.view == ViewMode::Split;
         let Some(loaded) = self.loaded.clone() else {
             self.layout = Arc::default();

@@ -37,7 +37,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     file_header(app, ui);
 
-    let Some(loaded) = app.loaded.as_ref() else {
+    let Some(loaded) = app.loaded.clone() else {
         return loading(app, ui);
     };
     if loaded.diff.binary {
@@ -49,6 +49,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let split = app.view == ViewMode::Split;
     let scroll = app.scroll;
+    // The selection may have changed earlier in this frame (a click in the sidebar, the
+    // Reviewed button): the rows must match the diff drawn below.
+    app.update_layout();
     let layout = app.layout.clone();
     let mut jump = None;
     egui::Panel::right("minimap")
