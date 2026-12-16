@@ -47,7 +47,7 @@ Tested on macOS so far; Windows and Linux should work but are not tested yet.
 
 ```sh
 cargo run --release -- /path/to/repo   # open a repository (any subfolder works)
-cargo run --release                    # no path: asks for a folder on start
+cargo run --release                    # no path: reopens the last repository, or asks for one
 ```
 
 ### Keyboard shortcuts
@@ -78,7 +78,7 @@ scripts/bundle-macos.sh --install    # also copies it to /Applications
 The bundle is signed ad hoc, which is fine for your own Mac. Sharing it with others would
 need a Developer ID signature and notarization.
 
-When opened from Finder, the app asks for a folder.
+When opened from Finder, the app reopens the last repository (or asks for a folder).
 
 ## Development
 

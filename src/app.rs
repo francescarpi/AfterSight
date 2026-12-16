@@ -41,6 +41,8 @@ impl ViewMode {
 
 /// Key of the diff view mode in eframe's storage.
 const VIEW_KEY: &str = "view";
+/// Key of the last opened repository root, reopened on start when no path is given.
+const LAST_REPO_KEY: &str = "last_repo";
 
 /// Parsed diffs kept in memory; beyond this many the cache is emptied.
 const CACHE_LIMIT: usize = 200;
@@ -135,9 +137,23 @@ impl App {
             egui_ctx: cc.egui_ctx.clone(),
         };
         app.sync_settings(&cc.egui_ctx);
-        match initial_path {
-            Some(path) => app.open(&path),
-            None => app.pick_on_start = true,
+        // No path argument: reopen the last repository if it still exists, else ask.
+        let last_repo = cc
+            .storage
+            .and_then(|s| s.get_string(LAST_REPO_KEY))
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+        match (initial_path, last_repo) {
+            (Some(path), _) => app.open(&path),
+            (None, Some(last)) => {
+                app.open(&last);
+                if app.repo.is_none() {
+                    // No longer a repository: ask, as on a first run.
+                    app.error = None;
+                    app.pick_on_start = true;
+                }
+            }
+            (None, None) => app.pick_on_start = true,
         }
         app
     }
@@ -592,6 +608,9 @@ impl eframe::App for App {
     /// Called by eframe on exit (and every few seconds): settings kept between runs.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(VIEW_KEY, self.view.key().to_owned());
+        if let Some(repo) = &self.repo {
+            storage.set_string(LAST_REPO_KEY, repo.to_string_lossy().into_owned());
+        }
         self.settings.save(storage);
     }
 

@@ -81,8 +81,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - "Loading…" only shows if loading takes over 150 ms, to avoid flicker.
 
 ### Behavior
-- The path can be passed as an argument; otherwise a folder is asked for on start. It is
-  resolved to the repository root (`git rev-parse --show-toplevel`).
+- The path can be passed as an argument. Without one, the last opened repository is reopened
+  (`last_repo` in eframe's storage) if the folder still exists and is still a repository;
+  otherwise a folder is asked for on start. It is resolved to the repository root
+  (`git rev-parse --show-toplevel`).
 - Three scopes (sidebar tabs):
   - **All**: working tree against `HEAD` (or against the empty tree if there are no commits yet).
   - **Staged**: `git diff --cached`.
@@ -93,7 +95,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - If the selected file disappears, the first visible one gets selected.
 - **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
-  the diff view mode (unified / side by side) and the settings below. eframe also restores the
+  the diff view mode (unified / side by side), the last repository and the settings below. eframe also restores the
   window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `Ctrl+J/K` file, `n/p` hunk, `j/k` (or
   up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
@@ -172,7 +174,8 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,
   `lipo`, `codesign`). Bundle id `dev.aftersight.app`; version from `Cargo.toml`. Signed ad hoc:
   good for this Mac; sharing it needs a Developer ID signature + notarization (not done).
-- Opened from Finder there is no path argument, so the app asks for a folder.
+- Opened from Finder there is no path argument, so the app reopens the last repository or
+  asks for a folder.
 
 ## Pending / ideas
 - Watch the file system (`notify`) instead of polling.
