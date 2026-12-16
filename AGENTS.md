@@ -74,7 +74,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the repository status, the other loads, parses and highlights diffs. They send events over
   a channel and request a repaint.
 - On the diff thread the selected file always goes first, and a new selection drops older
-  pending ones (pressing `Ctrl+J` ten times does not queue ten loads).
+  pending ones (pressing `Ctrl+N` ten times does not queue ten loads).
 - **Cache of highlighted diffs** per (file, scope) in `app.rs`: going back to a file is
   instant. It is still re-requested in the background and only replaced if the hash of the
   `git diff` output changed.
@@ -121,9 +121,9 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the diff view mode (unified / side by side), the last repository (the focused window's),
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
-- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `Ctrl+J/K` file, `n/p` hunk, `j/k` (or
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `Ctrl+N/P` file, `n/p` hunk, `j/k` (or
   up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
-  `Ctrl+J/K` is the real Control key on every platform.
+  `Ctrl+N/P` is the real Control key on every platform.
 
 ### Settings (⌘, or the gear button)
 - A modal panel over the app (`ui/settings.rs`); every change applies instantly and is saved.
@@ -154,7 +154,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   three ways) selects the next file still to review (or the previous one if it was the last).
   Marking another file from the sidebar leaves the selection alone.
 - The sidebar splits files into **TO REVIEW** and **REVIEWED** sections (each with its own
-  folder tree, both collapsible), with an "N of M reviewed" progress bar above. `Ctrl+J/K` follows
+  folder tree, both collapsible), with an "N of M reviewed" progress bar above. `Ctrl+N/P` follows
   that order, so pending files come first.
 - A mark stores the file's **fingerprint**: hash of the file's blob in the base commit
   (`git diff --raw`) plus its current content (size + mtime above 16 MB). If the fingerprint

@@ -56,7 +56,7 @@ cargo run --release                    # no path: reopens the last repository, o
 
 | Key | Action |
 |---|---|
-| `Ctrl+J` / `Ctrl+K` | Next / previous file |
+| `Ctrl+N` / `Ctrl+P` | Next / previous file |
 | `n` / `p` | Next / previous hunk |
 | `j` / `k` (or `↓` / `↑`) | Scroll the diff down / up |
 | `h` / `l` (or `←` / `→`) | Scroll the diff left / right |

@@ -411,7 +411,7 @@ impl App {
         self.worker.request_diff(root, file, self.scope, known, false);
     }
 
-    /// Load the files around the selection in advance so ⌃J/⌃K feels instant.
+    /// Load the files around the selection in advance so ⌃N/⌃P feels instant.
     fn prefetch_neighbours(&mut self) {
         let Some(root) = self.repo.clone() else { return };
         let visible = self.visible_files();
@@ -515,10 +515,10 @@ impl App {
                 }
                 return;
             }
-            if i.consume_key(Modifiers::CTRL, Key::J) {
+            if i.consume_key(Modifiers::CTRL, Key::N) {
                 actions.push("next-file");
             }
-            if i.consume_key(Modifiers::CTRL, Key::K) {
+            if i.consume_key(Modifiers::CTRL, Key::P) {
                 actions.push("prev-file");
             }
             for (key, action) in [
