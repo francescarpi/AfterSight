@@ -13,7 +13,7 @@ Spanish.
 
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
-cargo run                    # no path: asks for a folder on start
+cargo run                    # no path: reopens the last repository, or asks for one
 cargo test                   # diff parser tests (src/diff.rs)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install)
@@ -29,8 +29,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 
 | File | What it does |
 |---|---|
-| `src/main.rs` | Startup: arguments, window (custom title bar on macOS). |
-| `src/app.rs` | App state and non-drawing logic: selection, scope, diff cache, hunk jumps, shortcuts. |
+| `src/main.rs` | Startup: arguments, eframe. |
+| `src/shell.rs` | The windows (one per repository), what they share (settings, fonts), recent repositories, persistence. |
+| `src/app.rs` | One window's state and non-drawing logic: selection, scope, diff cache, hunk jumps, shortcuts. |
+| `src/macos.rs` | macOS only: native menu bar (`muda`) and the traffic lights of every window. |
 | `src/worker.rs` | Background threads: repository status and diff loading/highlighting. |
 | `src/git.rs` | Calls to the `git` CLI: status, numstat, branch, last commit, diff of one file. |
 | `src/review.rs` | "Reviewed" marks: fingerprints, invalidation and persistence. Has tests. |
@@ -85,6 +87,27 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   (`last_repo` in eframe's storage) if the folder still exists and is still a repository;
   otherwise a folder is asked for on start. It is resolved to the repository root
   (`git rev-parse --show-toplevel`).
+- **One window per repository**, all in one process (one Dock icon). `shell.rs` keeps the
+  windows: the first is eframe's main window, the others are egui *immediate* viewports
+  drawn in the same frame (each with its own `App`: repository, selection, background
+  threads). Opening a repository (File → Open…, ⌘O, the "Open repo" button, Open Recent)
+  uses the current window if it is still empty, brings forward the window that already shows
+  it, or else opens a new window (same size, cascaded 28 pt). Settings and fonts are shared
+  (`app::Shared`), so a change applies to every window.
+- Closing the main window while others are open would quit eframe, so the close is
+  cancelled and the main window takes over the next window (repository, position, size).
+  Closing the last window quits.
+- egui widget state is keyed by ids derived from each viewport's root `Ui`, so windows do
+  not share scroll offsets or panel sizes. A title sent with `ViewportCommand::Title` before
+  the window exists is lost: new windows get theirs in the `ViewportBuilder`.
+- **Menu bar (macOS)**: AfterSight (About, Settings… ⌘,, Hide, Quit), File (Open… ⌘O, Open
+  Recent with the last 5 repositories and Clear Menu, Close Window ⌘W) and Window (macOS
+  lists the open windows there). Made with `muda` (no GTK: macOS only); menu clicks arrive
+  through a channel and wake egui up. Menu shortcuts never reach egui, so ⌘O and ⌘, are
+  handled by the menu on macOS and by `handle_keys` elsewhere. There is no Edit menu on
+  purpose: its ⌘C/⌘V items would take those keys from egui's text fields.
+- eframe positions the traffic lights only for the main window, so `macos.rs` does it for
+  every `WinitWindow` each frame (same code as eframe's, applied to all windows).
 - Three scopes (sidebar tabs):
   - **All**: working tree against `HEAD` (or against the empty tree if there are no commits yet).
   - **Staged**: `git diff --cached`.
@@ -95,7 +118,8 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - If the selected file disappears, the first visible one gets selected.
 - **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
-  the diff view mode (unified / side by side), the last repository and the settings below. eframe also restores the
+  the diff view mode (unified / side by side), the last repository (the focused window's),
+  the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `Ctrl+J/K` file, `n/p` hunk, `j/k` (or
   up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;

@@ -19,3 +19,10 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Native menu bar and per-window traffic lights (macOS only).
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSView", "NSResponder", "NSButton", "NSControl"] }
+objc2-foundation = "0.3"

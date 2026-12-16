@@ -5,7 +5,7 @@ use eframe::egui::{
     StrokeKind, Ui, pos2, text::LayoutJob, text::TextFormat, vec2,
 };
 
-use crate::app::App;
+use crate::app::{App, Shared};
 use crate::fonts::{self, Fonts};
 use crate::icons::{self, Icon};
 use crate::settings::Settings;
@@ -36,7 +36,7 @@ pub struct SettingsUi {
     focus_search: bool,
 }
 
-pub fn show(app: &mut App, ctx: &egui::Context) {
+pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
     let p = pal();
     let mut close = false;
     let response = egui::Modal::new(egui::Id::unique("settings"))
@@ -57,15 +57,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let max_h = (ctx.content_rect().height() - 190.0).max(200.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 18, bottom: 18 }).show(ui, |ui| {
-                    theme_section(ui, &mut app.settings);
+                    theme_section(ui, &mut shared.settings);
                     ui.add_space(10.0);
-                    font_section(ui, &mut app.settings, &mut app.fonts, &mut app.settings_ui);
+                    font_section(ui, &mut shared.settings, &mut shared.fonts, &mut app.settings_ui);
                     ui.add_space(14.0);
                     preview(ui);
                 });
             });
             separator(ui);
-            close |= footer(ui, &mut app.settings);
+            close |= footer(ui, &mut shared.settings);
         });
     // Esc first closes an open font list, then the panel.
     if response.should_close() && app.settings_ui.picker.take().is_none() {

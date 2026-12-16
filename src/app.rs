@@ -1,4 +1,4 @@
-//! Application state and the logic that is independent of drawing.
+//! State of one window (one repository) and the logic that is independent of drawing.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,22 +27,17 @@ pub enum ViewMode {
 
 impl ViewMode {
     /// Name used in the settings saved between runs.
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             ViewMode::Unified => "unified",
             ViewMode::Split => "split",
         }
     }
 
-    fn from_key(key: &str) -> Option<Self> {
+    pub fn from_key(key: &str) -> Option<Self> {
         [ViewMode::Unified, ViewMode::Split].into_iter().find(|m| m.key() == key)
     }
 }
-
-/// Key of the diff view mode in eframe's storage.
-const VIEW_KEY: &str = "view";
-/// Key of the last opened repository root, reopened on start when no path is given.
-const LAST_REPO_KEY: &str = "last_repo";
 
 /// Parsed diffs kept in memory; beyond this many the cache is emptied.
 const CACHE_LIMIT: usize = 200;
@@ -60,6 +55,13 @@ pub struct ScrollInfo {
     pub max_x: f32,
 }
 
+/// What all windows share: the settings (the theme and sizes are process-wide) and the fonts.
+pub struct Shared {
+    pub settings: Settings,
+    pub fonts: Fonts,
+}
+
+/// One window: a repository (or none yet) with its own selection, scroll and background threads.
 pub struct App {
     pub repo: Option<PathBuf>,
     pub snapshot: Option<Snapshot>,
@@ -88,29 +90,26 @@ pub struct App {
     cache: HashMap<DiffKey, Arc<LoadedDiff>>,
     /// Scroll offset per diff, restored when coming back to a file.
     scroll_memory: HashMap<DiffKey, f32>,
-    pick_on_start: bool,
-    pub settings: Settings,
-    /// The settings in effect, to notice changes.
-    applied: Option<Settings>,
+    /// Show the folder dialog on the first frame.
+    pub pick_on_start: bool,
     pub settings_open: bool,
     pub settings_ui: ui::settings::SettingsUi,
-    pub fonts: Fonts,
     /// Folder dialog in progress: its answer arrives here (`None` = cancelled).
     folder_pick: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// A folder chosen while this window already shows a repository: it opens in a new window.
+    pub open_elsewhere: Vec<PathBuf>,
+    /// Repositories opened in this window since the last frame (for the recent list).
+    pub opened: Vec<PathBuf>,
     egui_ctx: egui::Context,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
-        let mut app = App {
+    pub fn new(ctx: &egui::Context, view: ViewMode) -> Self {
+        App {
             repo: None,
             snapshot: None,
             scope: Scope::All,
-            view: cc
-                .storage
-                .and_then(|s| s.get_string(VIEW_KEY))
-                .and_then(|v| ViewMode::from_key(&v))
-                .unwrap_or(ViewMode::Unified),
+            view,
             filter: String::new(),
             selected: None,
             selected_at: Instant::now(),
@@ -124,38 +123,17 @@ impl App {
             pending_scroll: None,
             pending_hscroll: None,
             focus_filter: false,
-            worker: Worker::spawn(cc.egui_ctx.clone()),
+            worker: Worker::spawn(ctx.clone()),
             cache: HashMap::new(),
             scroll_memory: HashMap::new(),
             pick_on_start: false,
-            settings: Settings::load(cc.storage),
-            applied: None,
             settings_open: false,
             settings_ui: Default::default(),
-            fonts: Fonts::new(&cc.egui_ctx),
             folder_pick: None,
-            egui_ctx: cc.egui_ctx.clone(),
-        };
-        app.sync_settings(&cc.egui_ctx);
-        // No path argument: reopen the last repository if it still exists, else ask.
-        let last_repo = cc
-            .storage
-            .and_then(|s| s.get_string(LAST_REPO_KEY))
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir());
-        match (initial_path, last_repo) {
-            (Some(path), _) => app.open(&path),
-            (None, Some(last)) => {
-                app.open(&last);
-                if app.repo.is_none() {
-                    // No longer a repository: ask, as on a first run.
-                    app.error = None;
-                    app.pick_on_start = true;
-                }
-            }
-            (None, None) => app.pick_on_start = true,
+            open_elsewhere: Vec::new(),
+            opened: Vec::new(),
+            egui_ctx: ctx.clone(),
         }
-        app
     }
 
     // ---------- repository ----------
@@ -172,6 +150,7 @@ impl App {
         match git::repo_root(path) {
             Ok(root) => {
                 self.reviews = Reviews::load(git::git_dir(&root).ok());
+                self.opened.push(root.clone());
                 self.repo = Some(root);
                 self.error = None;
                 self.refresh();
@@ -209,8 +188,11 @@ impl App {
         match rx.try_recv() {
             Ok(path) => {
                 self.folder_pick = None;
-                if let Some(path) = path {
-                    self.open(&path);
+                match path {
+                    // This window already shows a repository: the new one gets its own.
+                    Some(path) if self.repo.is_some() => self.open_elsewhere.push(path),
+                    Some(path) => self.open(&path),
+                    None => {}
                 }
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -484,24 +466,9 @@ impl App {
         }
     }
 
-    // ---------- settings ----------
-
-    /// Apply the settings if they changed (theme, sizes) and keep the fonts installed.
-    fn sync_settings(&mut self, ctx: &egui::Context) {
-        if self.applied.as_ref() != Some(&self.settings) {
-            let previous = self.applied.take();
-            theme::set_theme(&self.settings.theme);
-            theme::set_sizes(self.settings.ui_size, self.settings.code_size);
-            theme::apply(ctx);
-            let restyle = previous.is_some_and(|p| p.theme != self.settings.theme || p.code_size != self.settings.code_size);
-            if restyle {
-                theme::bump_style();
-                self.show_selected();
-            }
-            self.applied = Some(self.settings.clone());
-            ctx.request_repaint();
-        }
-        self.fonts.update(ctx, self.settings.ui_font.as_deref(), self.settings.code_font.as_deref());
+    /// The theme or code size changed: highlighted diffs must be loaded again.
+    pub fn restyle(&mut self) {
+        self.show_selected();
     }
 
     /// Scrolls the diff up or down by a few rows (`dir` is 1 or -1).
@@ -529,6 +496,7 @@ impl App {
             if i.consume_key(Modifiers::COMMAND, Key::R) {
                 actions.push("refresh");
             }
+            // On macOS ⌘O and ⌘, are menu shortcuts: the menu gets them, not egui.
             if i.consume_key(Modifiers::COMMAND, Key::O) {
                 actions.push("open");
             }
@@ -604,25 +572,9 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    /// Called by eframe on exit (and every few seconds): settings kept between runs.
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string(VIEW_KEY, self.view.key().to_owned());
-        if let Some(repo) = &self.repo {
-            storage.set_string(LAST_REPO_KEY, repo.to_string_lossy().into_owned());
-        }
-        self.settings.save(storage);
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if ui::CUSTOM_TITLEBAR {
-            // AppKit resets the buttons on every layout, so this runs every frame.
-            frame.set_traffic_lights_position(
-                ui.ctx(),
-                egui::Rangef::new(0.0, ui::TOP_BAR_H),
-                ui::TRAFFIC_LIGHTS_LEFT,
-            );
-        }
+impl App {
+    /// One frame of this window: background results, auto-refresh, keys, drawing.
+    pub fn frame(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
         if self.pick_on_start {
             self.pick_on_start = false;
             self.pick_folder();
@@ -636,7 +588,6 @@ impl eframe::App for App {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
 
         self.handle_keys(ui.ctx());
-        ui::show(self, ui);
-        self.sync_settings(ui.ctx());
+        ui::show(self, shared, ui);
     }
 }

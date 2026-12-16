@@ -27,6 +27,8 @@ command line, so what you see is exactly what `git diff` shows.
 - **Reviewed marks**: mark a file as reviewed and it moves to its own section with a progress
   bar. If the file changes again, the mark is dropped and the file is flagged as *changed
   since review*. Marks are stored inside `.git`, so your working tree stays clean.
+- **One window per repository**: open as many as you like (File → Open…, ⌘O), with
+  File → Open Recent for the last 5. The last repository opens again on the next start.
 - **Auto-refresh** every 2 seconds, in the background; the scroll position is kept.
 - **Fast**: git and highlighting run on background threads, diffs are cached and the
   neighbouring files are prefetched.
@@ -62,7 +64,8 @@ cargo run --release                    # no path: reopens the last repository, o
 | `v` | Toggle unified / side-by-side view |
 | `⌘P` | Filter files (`Esc` leaves the filter) |
 | `⌘R` | Refresh |
-| `⌘O` | Open another repository |
+| `⌘O` | Open a repository (in a new window if this one already shows one) |
+| `⌘W` | Close the window (macOS) |
 | `⌘,` | Settings |
 
 On Windows and Linux, `⌘` is `Ctrl`.

@@ -9,7 +9,7 @@ use eframe::egui::{
     vec2,
 };
 
-use crate::app::{App, ViewMode};
+use crate::app::{App, Shared, ViewMode};
 use crate::icons::Icon;
 use crate::theme::{self, *};
 use crate::widgets::{self, SHORTCUT_MOD};
@@ -22,7 +22,7 @@ pub const TOP_BAR_H: f32 = 52.0;
 /// Distance from the window's left edge to the close button.
 pub const TRAFFIC_LIGHTS_LEFT: f32 = 20.0;
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+pub fn show(app: &mut App, shared: &mut Shared, ui: &mut Ui) {
     top_bar(app, ui);
     status_bar(app, ui);
     if app.repo.is_some() {
@@ -32,7 +32,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .frame(Frame::new().fill(pal().bg))
         .show(ui, |ui| diff_view::show(app, ui));
     if app.settings_open {
-        settings::show(app, ui.ctx());
+        settings::show(app, shared, ui.ctx());
     }
 }
 
@@ -211,7 +211,7 @@ fn branch_pill(ui: &mut Ui, branch: &str) {
 }
 
 /// Path with the home directory shown as `~`.
-fn tilde(path: &std::path::Path) -> String {
+pub fn tilde(path: &std::path::Path) -> String {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     if let Some(home) = home {
         if let Ok(rest) = path.strip_prefix(&home) {

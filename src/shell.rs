@@ -1,0 +1,302 @@
+//! The windows: one per repository, all in this process. The first one is eframe's main
+//! window; the others are egui viewports drawn in the same frame. Also what they share
+//! (settings, fonts), the recent repositories and, on macOS, the menu bar.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId};
+
+use crate::app::{App, Shared, ViewMode};
+use crate::fonts::Fonts;
+use crate::git;
+use crate::settings::Settings;
+use crate::theme;
+use crate::ui;
+
+/// Keys in eframe's storage.
+const VIEW_KEY: &str = "view";
+/// Repository of the last focused window, reopened on start when no path is given.
+const LAST_REPO_KEY: &str = "last_repo";
+/// Recently opened repositories, most recent first, one per line.
+const RECENT_KEY: &str = "recent_repos";
+/// Entries in File → Open Recent.
+const MAX_RECENT: usize = 5;
+/// How far a new window is moved from the one it was opened from.
+const CASCADE: f32 = 28.0;
+
+/// Builder shared by every window: size, icon and, on macOS, the content under a
+/// transparent title bar.
+pub fn viewport_builder() -> ViewportBuilder {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("AfterSight")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([760.0, 420.0])
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("valid icon png"));
+    if ui::CUSTOM_TITLEBAR {
+        viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
+    }
+    viewport
+}
+
+/// A window is named after its repository.
+fn window_title(app: &App) -> String {
+    app.repo.as_ref().and_then(|r| r.file_name()).map_or("AfterSight".into(), |n| n.to_string_lossy().into_owned())
+}
+
+struct Window {
+    id: ViewportId,
+    app: App,
+    /// Used when the window is created; egui ignores it afterwards.
+    builder: ViewportBuilder,
+    /// Title last sent to the OS (it names the window in the Window menu and Mission Control).
+    title: String,
+}
+
+pub struct Shell {
+    /// `windows[0]` is the main window; there is always one.
+    windows: Vec<Window>,
+    shared: Shared,
+    /// The settings in effect, to notice changes.
+    applied: Option<Settings>,
+    recent: Vec<PathBuf>,
+    recent_changed: bool,
+    focused: ViewportId,
+    next_id: u64,
+    #[cfg(target_os = "macos")]
+    menu: crate::macos::AppMenu,
+}
+
+impl Shell {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
+        let ctx = &cc.egui_ctx;
+        let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
+        let view = get(VIEW_KEY).and_then(|v| ViewMode::from_key(&v)).unwrap_or(ViewMode::Unified);
+        let last_repo = get(LAST_REPO_KEY).map(PathBuf::from);
+        let mut recent: Vec<PathBuf> =
+            get(RECENT_KEY).map(|s| s.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
+        if recent.is_empty() {
+            recent.extend(last_repo.clone());
+        }
+
+        let mut main = App::new(ctx, view);
+        // No path argument: reopen the last repository if it still exists, else ask.
+        match (initial_path, last_repo.filter(|p| p.is_dir())) {
+            (Some(path), _) => main.open(&path),
+            (None, Some(last)) => {
+                main.open(&last);
+                if main.repo.is_none() {
+                    // No longer a repository: ask, as on a first run.
+                    main.error = None;
+                    main.pick_on_start = true;
+                }
+            }
+            (None, None) => main.pick_on_start = true,
+        }
+
+        let mut shell = Shell {
+            windows: vec![Window { id: ViewportId::ROOT, app: main, builder: viewport_builder(), title: String::new() }],
+            shared: Shared { settings: Settings::load(cc.storage), fonts: Fonts::new(ctx) },
+            applied: None,
+            recent,
+            recent_changed: true,
+            focused: ViewportId::ROOT,
+            next_id: 1,
+            #[cfg(target_os = "macos")]
+            menu: crate::macos::AppMenu::install(ctx),
+        };
+        shell.sync_settings(ctx);
+        shell
+    }
+
+    /// Index of the focused window (the main one if none is).
+    fn focused_index(&self) -> usize {
+        self.windows.iter().position(|w| w.id == self.focused).unwrap_or(0)
+    }
+
+    /// Opens `path` asked for from window `from`: brings forward the window that already
+    /// shows it, uses `from` if it is still empty, or else opens a new window.
+    fn open_path(&mut self, ctx: &egui::Context, path: &Path, from: usize) {
+        let root = match git::repo_root(path) {
+            Ok(root) => root,
+            Err(e) => {
+                self.windows[from].app.error = Some(format!("{} is not a git repository: {e}", path.display()));
+                return;
+            }
+        };
+        if let Some(w) = self.windows.iter().find(|w| w.app.repo.as_ref() == Some(&root)) {
+            ctx.send_viewport_cmd_to(w.id, ViewportCommand::Focus);
+            return;
+        }
+        if self.windows[from].app.repo.is_none() {
+            self.windows[from].app.open(&root);
+            return;
+        }
+
+        let opener = &self.windows[from];
+        let mut app = App::new(ctx, opener.app.view);
+        app.open(&root);
+        // The title goes in the builder: a title command sent before the window exists is lost.
+        let title = window_title(&app);
+        let mut builder = viewport_builder().with_title(title.clone());
+        // Same size as the window it comes from, a little down and to the right.
+        let (outer, inner) = ctx.input_for(opener.id, |i| (i.viewport().outer_rect, i.viewport().inner_rect));
+        if let Some(inner) = inner {
+            builder = builder.with_inner_size(inner.size());
+        }
+        if let Some(outer) = outer {
+            builder = builder.with_position(outer.min + egui::vec2(CASCADE, CASCADE));
+        }
+        let id = ViewportId::from_hash_of(("repo-window", self.next_id));
+        self.next_id += 1;
+        self.windows.push(Window { id, app, builder, title });
+        self.focused = id;
+    }
+
+    fn add_recent(&mut self, repo: PathBuf) {
+        self.recent.retain(|r| r != &repo);
+        self.recent.insert(0, repo);
+        self.recent.truncate(MAX_RECENT);
+        self.recent_changed = true;
+    }
+
+    /// Menu bar picks (macOS).
+    fn handle_menu(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        for action in self.menu.actions() {
+            use crate::macos::MenuAction;
+            let target = self.focused_index();
+            match action {
+                MenuAction::Open => self.windows[target].app.pick_folder(),
+                MenuAction::OpenRecent(path) => self.open_path(ctx, &path, target),
+                MenuAction::ClearRecent => {
+                    self.recent.clear();
+                    self.recent_changed = true;
+                }
+                MenuAction::Settings => self.windows[target].app.settings_open = true,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = ctx;
+    }
+
+    /// Apply the settings if they changed (theme, sizes) and keep the fonts installed.
+    fn sync_settings(&mut self, ctx: &egui::Context) {
+        let settings = &self.shared.settings;
+        if self.applied.as_ref() != Some(settings) {
+            let previous = self.applied.take();
+            theme::set_theme(&settings.theme);
+            theme::set_sizes(settings.ui_size, settings.code_size);
+            theme::apply(ctx);
+            let restyle = previous.is_some_and(|p| p.theme != settings.theme || p.code_size != settings.code_size);
+            if restyle {
+                theme::bump_style();
+                for w in &mut self.windows {
+                    w.app.restyle();
+                }
+            }
+            self.applied = Some(settings.clone());
+            ctx.request_repaint();
+        }
+        self.shared.fonts.update(ctx, settings.ui_font.as_deref(), settings.code_font.as_deref());
+    }
+
+    /// The main window was asked to close while others are open: eframe would quit, so the
+    /// close is cancelled and the main window takes over the next window instead (its
+    /// repository, place and size), which then goes away.
+    fn close_main_window(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
+        let next = self.windows.remove(1);
+        let (outer, inner) = ctx.input_for(next.id, |i| (i.viewport().outer_rect, i.viewport().inner_rect));
+        if let Some(outer) = outer {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::OuterPosition(outer.min));
+        }
+        if let Some(inner) = inner {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::InnerSize(inner.size()));
+        }
+        let main = &mut self.windows[0];
+        main.app = next.app;
+        main.title.clear();
+        self.focused = ViewportId::ROOT;
+    }
+}
+
+impl eframe::App for Shell {
+    /// Called by eframe on exit (and every few seconds): what is kept between runs.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let focused = &self.windows[self.focused_index()].app;
+        storage.set_string(VIEW_KEY, focused.view.key().to_owned());
+        let last = focused.repo.as_ref().or_else(|| self.windows.iter().find_map(|w| w.app.repo.as_ref()));
+        if let Some(repo) = last {
+            storage.set_string(LAST_REPO_KEY, repo.to_string_lossy().into_owned());
+        }
+        let recent: Vec<String> = self.recent.iter().map(|r| r.to_string_lossy().into_owned()).collect();
+        storage.set_string(RECENT_KEY, recent.join("\n"));
+        self.shared.settings.save(storage);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        #[cfg(target_os = "macos")]
+        crate::macos::position_traffic_lights(
+            ctx.zoom_factor(),
+            egui::Rangef::new(0.0, ui::TOP_BAR_H),
+            ui::TRAFFIC_LIGHTS_LEFT,
+        );
+        self.handle_menu(&ctx);
+
+        // The main window.
+        let main_close = ctx.input(|i| i.viewport().close_requested());
+        if ctx.input(|i| i.viewport().focused) == Some(true) {
+            self.focused = ViewportId::ROOT;
+        }
+        self.windows[0].app.frame(ui, &mut self.shared);
+
+        // The other windows, each in its own native window.
+        let mut closed = Vec::new();
+        for w in self.windows.iter_mut().skip(1) {
+            let (id, app, shared, focused) = (w.id, &mut w.app, &mut self.shared, &mut self.focused);
+            ctx.show_viewport_immediate(id, w.builder.clone(), |ui, _class| {
+                if ui.ctx().input(|i| i.viewport().focused) == Some(true) {
+                    *focused = id;
+                }
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
+                    closed.push(id);
+                }
+                app.frame(ui, shared);
+            });
+        }
+        self.windows.retain(|w| !closed.contains(&w.id));
+        if closed.contains(&self.focused) {
+            self.focused = ViewportId::ROOT;
+        }
+        if main_close && self.windows.len() > 1 {
+            self.close_main_window(&ctx);
+        }
+
+        // Repositories opened this frame: the recent list, and folders for new windows.
+        for i in 0..self.windows.len() {
+            for repo in std::mem::take(&mut self.windows[i].app.opened) {
+                self.add_recent(repo);
+            }
+            for path in std::mem::take(&mut self.windows[i].app.open_elsewhere) {
+                self.open_path(&ctx, &path, i);
+            }
+        }
+
+        // Window titles: the repository name.
+        for w in &mut self.windows {
+            let title = window_title(&w.app);
+            if w.title != title {
+                ctx.send_viewport_cmd_to(w.id, ViewportCommand::Title(title.clone()));
+                w.title = title;
+            }
+        }
+
+        if self.recent_changed {
+            self.recent_changed = false;
+            #[cfg(target_os = "macos")]
+            self.menu.set_recent(&self.recent);
+        }
+        self.sync_settings(&ctx);
+    }
+}
