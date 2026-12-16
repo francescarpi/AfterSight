@@ -304,7 +304,16 @@ fn folder_row(ui: &mut Ui, dir: &str, collapsed: bool) -> egui::Response {
     let icon = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
     let x = inner.left() + 14.0;
     icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 6.0, inner.center().y), vec2(12.0, 12.0)), icon, color);
-    ui.painter().text(pos2(x + 18.0, inner.center().y), Align2::LEFT_CENTER, dir, theme::ui_font(12.0), color);
+    // Long folders lose their leading parts first, so the deepest ones stay readable.
+    let trimmed = dir.trim_end_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let (dirs, last) = parts.split_at(parts.len() - 1);
+    let name = if dir.ends_with('/') { format!("{}/", last[0]) } else { last[0].to_owned() };
+    let fmt = egui::TextFormat { font_id: theme::ui_font(12.0), color, ..Default::default() };
+    let text_x = x + 18.0;
+    let (galley, elided) = widgets::path_galley(ui, dirs, &name, "/", &fmt, &fmt, inner.right() - text_x);
+    ui.painter().galley(pos2(text_x, inner.center().y - galley.size().y / 2.0), galley, color);
+    let resp = if elided { resp.on_hover_text(dir) } else { resp };
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

@@ -2,8 +2,9 @@
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2,
-    text::LayoutJob, text::TextFormat, vec2,
+    text::LayoutJob, text::TextFormat, vec2, Galley,
 };
+use std::sync::Arc;
 
 use crate::git::{Kind, Stats};
 use crate::icons::{self, Icon};
@@ -133,6 +134,43 @@ pub fn badge(ui: &mut Ui, kind: Kind) {
 }
 
 /// "+12 −3" as a layout job (empty parts omitted). `None` means binary.
+/// Lays out a path (`dirs` then `name`, joined with `sep`) in at most `max_w`. Leading
+/// folders are replaced by "…" until it fits, so the name and its nearest folders stay
+/// visible; if even "… name" is too wide, only the name is shown, cut with "…". Returns the
+/// galley and whether anything was left out (the caller shows the full path on hover).
+pub fn path_galley(
+    ui: &Ui,
+    dirs: &[&str],
+    name: &str,
+    sep: &str,
+    dir_fmt: &TextFormat,
+    name_fmt: &TextFormat,
+    max_w: f32,
+) -> (Arc<Galley>, bool) {
+    let job_for = |kept: usize| {
+        let mut job = LayoutJob::default();
+        if kept < dirs.len() {
+            job.append(&format!("…{sep}"), 0.0, dir_fmt.clone());
+        }
+        for dir in &dirs[dirs.len() - kept..] {
+            job.append(&format!("{dir}{sep}"), 0.0, dir_fmt.clone());
+        }
+        job.append(name, 0.0, name_fmt.clone());
+        job
+    };
+    for kept in (0..=dirs.len()).rev() {
+        let galley = ui.painter().layout_job(job_for(kept));
+        if galley.size().x <= max_w {
+            return (galley, kept < dirs.len());
+        }
+    }
+    // Not even "… name" fits: show only the name, cut.
+    let mut job = LayoutJob::default();
+    job.append(name, 0.0, name_fmt.clone());
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(0.0));
+    (ui.painter().layout_job(job), true)
+}
+
 pub fn stats_job(stats: Option<Stats>, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let fmt = |color: Color32| TextFormat { font_id: theme::mono(size), color, ..Default::default() };

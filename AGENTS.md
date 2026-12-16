@@ -189,6 +189,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - In egui, `ui.vertical` inside a centered horizontal layout still sticks to the top. To
   center a multi-line block (like the repo name over its path), allocate its exact size and
   paint it (`repo_title` in `ui/mod.rs`).
+- **Long paths never push controls away.** The file header lays out its right-hand controls
+  first and gives the path what is left; `widgets::path_galley` drops leading folders for "…"
+  (then cuts the name itself), with the full path on hover. Sidebar folder rows do the same.
+  The "changed since review" chip shrinks to an amber dot when it would cut the file name.
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
   what is visible gets drawn and jumping to a hunk is arithmetic (`row × theme::row_h()`).
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word

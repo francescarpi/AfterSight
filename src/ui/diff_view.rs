@@ -10,6 +10,7 @@ use crate::diff::{FileDiff, Line, LineKind, Row};
 use crate::icons::{self, Icon};
 use crate::theme::{self, *};
 use crate::widgets;
+use std::sync::Arc;
 
 /// Width of a line-number column and of the +/− column; they grow with the code size.
 fn num_w() -> f32 {
@@ -125,62 +126,124 @@ fn file_header(app: &mut App, ui: &mut Ui) {
         .exact_size(50.0)
         .frame(Frame::new().fill(pal().bg).inner_margin(Margin::symmetric(20, 0)))
         .show(ui, |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                widgets::badge(ui, file.kind(app.scope));
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let dir = file.dir().trim_end_matches('/');
-                    if !dir.is_empty() {
-                        let crumbs = dir.replace('/', " / ");
-                        ui.label(RichText::new(format!("{crumbs} / ")).font(theme::mono(13.0)).color(pal().muted));
-                    }
-                    ui.label(RichText::new(file.file_name()).font(theme::mono(13.0)).color(pal().text).strong());
-                });
-                if let Some(orig) = &file.orig_path {
-                    ui.label(RichText::new(format!("← {orig}")).font(theme::mono(12.0)).color(pal().muted));
+            // The controls on the right are laid out first, so a long path can never push
+            // them out of the window: the path gets whatever width is left.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::review_toggle(ui, reviewed).clicked() {
+                    app.toggle_reviewed(&file.path);
                 }
-                ui.label(widgets::stats_job(file.stats(app.scope), 12.0));
-                if changed {
-                    changed_pill(ui);
+                ui.add_space(6.0);
+                if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
+                    ui.ctx().copy_text(file.path.clone());
                 }
+                if widgets::icon_button(ui, Icon::ChevronDown, "Next hunk (n)", hunks > 1).clicked() {
+                    app.jump_hunk(true);
+                }
+                if widgets::icon_button(ui, Icon::ChevronUp, "Previous hunk (p)", hunks > 1).clicked() {
+                    app.jump_hunk(false);
+                }
+                if hunks > 0 {
+                    let word = if hunks == 1 { "hunk" } else { "hunks" };
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(pal().muted));
+                }
+                ui.add_space(16.0);
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if widgets::review_toggle(ui, reviewed).clicked() {
-                        app.toggle_reviewed(&file.path);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    widgets::badge(ui, file.kind(app.scope));
+
+                    let stats = ui.painter().layout_job(widgets::stats_job(file.stats(app.scope), 12.0));
+                    // The "changed since review" chip shrinks to a dot when it would cut the
+                    // file name.
+                    let name_w = ui.painter().layout_no_wrap(format!("… / {}", file.file_name()), theme::mono(13.0), pal().text).size().x;
+                    let room = ui.available_width() - stats.size().x - 12.0;
+                    let compact_pill = changed && name_w + changed_pill_width(ui) + 12.0 > room;
+                    let pill_w = match (changed, compact_pill) {
+                        (false, _) => 0.0,
+                        (true, true) => PILL_DOT + 12.0,
+                        (true, false) => changed_pill_width(ui) + 12.0,
+                    };
+                    let orig = file.orig_path.as_ref().map(|o| {
+                        ui.painter().layout_no_wrap(format!("← {o}"), theme::mono(12.0), pal().muted)
+                    });
+                    let mut path_w = ui.available_width() - stats.size().x - 12.0 - pill_w;
+
+                    // The old name of a renamed file only shows when everything fits.
+                    let orig = orig.filter(|o| {
+                        let fits = full_path_width(ui, &file.path) + o.size().x + 12.0 <= path_w;
+                        if fits {
+                            path_w -= o.size().x + 12.0;
+                        }
+                        fits
+                    });
+
+                    let dir = file.dir().trim_end_matches('/');
+                    let dirs: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
+                    let fmt = |color| egui::TextFormat { font_id: theme::mono(13.0), color, ..Default::default() };
+                    let name_fmt = fmt(pal().text);
+                    let (galley, elided) =
+                        widgets::path_galley(ui, &dirs, file.file_name(), " / ", &fmt(pal().muted), &name_fmt, path_w);
+                    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                    ui.painter().galley(rect.min, galley, pal().text);
+                    if elided || file.orig_path.is_some() && orig.is_none() {
+                        let mut tip = file.path.clone();
+                        if let Some(o) = &file.orig_path {
+                            tip.push_str(&format!("\nRenamed from {o}"));
+                        }
+                        resp.on_hover_text(tip);
                     }
-                    ui.add_space(6.0);
-                    if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
-                        ui.ctx().copy_text(file.path.clone());
+
+                    if let Some(orig) = orig {
+                        let (rect, _) = ui.allocate_exact_size(orig.size(), Sense::hover());
+                        ui.painter().galley(rect.min, orig, pal().muted);
                     }
-                    if widgets::icon_button(ui, Icon::ChevronDown, "Next hunk (n)", hunks > 1).clicked() {
-                        app.jump_hunk(true);
-                    }
-                    if widgets::icon_button(ui, Icon::ChevronUp, "Previous hunk (p)", hunks > 1).clicked() {
-                        app.jump_hunk(false);
-                    }
-                    if hunks > 0 {
-                        let word = if hunks == 1 { "hunk" } else { "hunks" };
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(pal().muted));
+                    let (rect, _) = ui.allocate_exact_size(stats.size(), Sense::hover());
+                    ui.painter().galley(rect.min, stats, pal().text);
+                    if changed {
+                        changed_pill(ui, compact_pill);
                     }
                 });
             });
         });
 }
 
-/// Amber "changed since review" tag.
-fn changed_pill(ui: &mut Ui) {
-    Frame::new()
-        .fill(pal().modified.gamma_multiply(0.12))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.label(RichText::new("Changed since review").font(theme::ui_font(11.5)).color(pal().modified));
-        })
-        .response
-        .on_hover_text("You marked this file as reviewed, but it has changed since.");
+/// Width of `path` in the header font, with " / " between folders.
+fn full_path_width(ui: &Ui, path: &str) -> f32 {
+    let text = path.replace('/', " / ");
+    ui.painter().layout_no_wrap(text, theme::mono(13.0), pal().text).size().x
+}
+
+const PILL_TEXT: &str = "changed since review";
+const PILL_PAD: f32 = 6.0;
+/// Diameter of the compact "changed since review" dot.
+const PILL_DOT: f32 = 8.0;
+
+fn changed_pill_galley(ui: &Ui) -> Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(PILL_TEXT.to_owned(), theme::ui_font(10.5), pal().modified)
+}
+
+fn changed_pill_width(ui: &Ui) -> f32 {
+    changed_pill_galley(ui).size().x + 2.0 * PILL_PAD
+}
+
+/// Small amber "changed since review" chip, or just an amber dot when `compact`.
+fn changed_pill(ui: &mut Ui, compact: bool) {
+    let resp = if compact {
+        let (rect, resp) = ui.allocate_exact_size(vec2(PILL_DOT, PILL_DOT), Sense::hover());
+        ui.painter().circle_filled(rect.center(), PILL_DOT / 2.0, pal().modified);
+        resp
+    } else {
+        let galley = changed_pill_galley(ui);
+        let size = vec2(galley.size().x + 2.0 * PILL_PAD, galley.size().y + 2.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same((size.y / 2.0) as u8), pal().modified.gamma_multiply(0.14));
+        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal().modified);
+        resp
+    };
+    let tip = if compact { "Changed since review: you marked this file as reviewed, but it has changed since." } else { "You marked this file as reviewed, but it has changed since." };
+    resp.on_hover_text(tip);
 }
 
 fn hunk_header(painter: &Painter, rect: Rect, diff: &FileDiff, h: usize) {
