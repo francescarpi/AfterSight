@@ -152,7 +152,7 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
                     let mut parsed = diff::parse(&raw);
                     highlighter.highlight(&mut parsed, &key.path);
                     let loaded = LoadedDiff {
-                        language: highlighter.language(&key.path),
+                        language: highlighter.language(&key.path, &parsed),
                         key: key.clone(),
                         raw_hash,
                         diff: parsed,

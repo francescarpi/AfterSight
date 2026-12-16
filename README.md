@@ -23,7 +23,9 @@ command line, so what you see is exactly what `git diff` shows.
 - **Three scopes**: *All* (working tree vs `HEAD`), *Staged* and *Unstaged* (including
   untracked files, shown as fully added).
 - **Unified and side-by-side views**, with the changed words highlighted inside each line.
-- **Syntax highlighting** for many languages (syntect).
+- **Syntax highlighting** for about 200 languages (syntect with bat's syntax set: TypeScript,
+  TSX, TOML, Dockerfile, Swift, Kotlin, Zig, Vue, Terraform…), detected by extension, file name
+  or shebang.
 - **Reviewed marks**: mark a file as reviewed and it moves to its own section with a progress
   bar. If the file changes again, the mark is dropped and the file is flagged as *changed
   since review*. Marks are stored inside `.git`, so your working tree stays clean.

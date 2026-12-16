@@ -22,28 +22,37 @@ pub struct Highlighter {
 
 impl Highlighter {
     pub fn new() -> Self {
-        Self { syntaxes: SyntaxSet::load_defaults_newlines() }
+        // bat's syntax set: syntect's defaults plus TypeScript/TSX, TOML, Dockerfile,
+        // Kotlin, Swift, Zig, Vue, Svelte, Terraform, Nix… (~200 languages).
+        Self { syntaxes: two_face::syntax::extra_newlines() }
     }
 
-    fn syntax_for(&self, path: &str) -> &SyntaxReference {
+    /// Syntax for `path`: by extension (any case), then by file name (`Dockerfile`,
+    /// `Makefile`…), then by the first line of the file (shebang, `<?xml`…).
+    fn syntax_for(&self, path: &str, first_line: Option<&str>) -> &SyntaxReference {
         let name = path.rsplit('/').next().unwrap_or(path);
-        let ext = name.rsplit_once('.').map_or(name, |(_, e)| e);
-        self.syntaxes
-            .find_syntax_by_extension(ext)
-            .or_else(|| self.syntaxes.find_syntax_by_extension(name))
+        let ext = name.rsplit_once('.').map(|(_, e)| e);
+        let by_token = |t: &str| {
+            self.syntaxes
+                .find_syntax_by_extension(t)
+                .or_else(|| self.syntaxes.find_syntax_by_extension(&t.to_ascii_lowercase()))
+        };
+        ext.and_then(by_token)
+            .or_else(|| by_token(name))
+            .or_else(|| first_line.and_then(|l| self.syntaxes.find_syntax_by_first_line(l)))
             .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text())
     }
 
     /// Human-readable language name for the status bar.
-    pub fn language(&self, path: &str) -> String {
-        self.syntax_for(path).name.clone()
+    pub fn language(&self, path: &str, diff: &FileDiff) -> String {
+        self.syntax_for(path, first_line(diff)).name.clone()
     }
 
     /// Fill `line.job` for every line in the diff.
     pub fn highlight(&self, diff: &mut FileDiff, path: &str) {
         let font = theme::code(12.5);
         let plain = diff.line_count() > MAX_HIGHLIGHT_LINES;
-        let syntax = self.syntax_for(path);
+        let syntax = self.syntax_for(path, first_line(diff));
         // Built from the current palette on every call (cheap), so a theme change
         // only needs the diffs to be highlighted again.
         let code_theme = code_theme();
@@ -75,6 +84,13 @@ impl Highlighter {
             }
         }
     }
+}
+
+/// First line of the file if the diff shows it (the first hunk starts at line 1).
+fn first_line(diff: &FileDiff) -> Option<&str> {
+    let hunk = diff.hunks.first()?;
+    let line = hunk.lines.iter().find(|l| matches!(l.kind, LineKind::Context | LineKind::Add))?;
+    (line.new_no == Some(1)).then_some(line.text.as_str())
 }
 
 fn to_color32(style: &Style) -> Color32 {
@@ -190,5 +206,34 @@ mod bench {
             eprintln!("{path}: {} lines, parse {:?}, highlight {:?}", d.line_count(), tp, t.elapsed());
         }
         let _ = snap;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_languages() {
+        let h = Highlighter::new();
+        let lang = |path: &str, first: Option<&str>| h.syntax_for(path, first).name.clone();
+        for (path, want) in [
+            ("src/app.ts", "TypeScript"),
+            ("src/App.tsx", "TypeScriptReact"),
+            ("Cargo.toml", "TOML"),
+            ("Dockerfile", "Dockerfile"),
+            ("Makefile", "Makefile"),
+            ("main.rs", "Rust"),
+            ("view.vue", "Vue Component"),
+            ("App.swift", "Swift"),
+            ("Main.kt", "Kotlin"),
+            ("build.zig", "Zig"),
+            ("main.tf", "Terraform"),
+            ("style.SCSS", "SCSS"),
+        ] {
+            assert_eq!(lang(path, None), want, "{path}");
+        }
+        assert_eq!(lang("bin/deploy", Some("#!/usr/bin/env bash")), "Bourne Again Shell (bash)");
+        assert_eq!(lang("bin/tool", Some("#!/usr/bin/env python3")), "Python");
     }
 }

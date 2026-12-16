@@ -37,7 +37,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `src/git.rs` | Calls to the `git` CLI: status, numstat, branch, last commit, diff of one file. |
 | `src/review.rs` | "Reviewed" marks: fingerprints, invalidation and persistence. Has tests. |
 | `src/diff.rs` | Unified diff parser → hunks, lines, changed words and rows for the unified / side-by-side views. Has tests. |
-| `src/highlight.rs` | Syntax highlighting with syntect and our own theme. |
+| `src/highlight.rs` | Syntax highlighting with syntect and our own theme; language detection. Has tests. |
 | `src/theme.rs` | Themes (one `Palette` each, with syntax colors), font sizes and egui style. |
 | `src/settings.rs` | User settings (theme, fonts, sizes) and their persistence. |
 | `src/fonts.rs` | Built-in fonts plus installed ones (listed with `fontdb`), installed in egui. |
@@ -64,7 +64,10 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - **Git through the `git` CLI**, not `git2`/`gix`: no native dependencies to build, and the
   output is exactly what the user sees in a terminal. Requirement: `git` installed.
 - **Syntax highlighting: `syntect` with `default-fancy`** (pure-Rust regex, no oniguruma).
-  Own theme in `highlight.rs` with the proposal's palette. Diffs over 5,000 lines are not
+  Syntaxes come from `two-face` (bat's set, ~200 languages; syntect's own defaults lack
+  TypeScript, TOML, Dockerfile…). A file's syntax is found by extension (any case), then by
+  file name (`Dockerfile`, `Makefile`), then by its first line (shebang) when the diff shows
+  line 1. Own theme in `highlight.rs` with the proposal's palette. Diffs over 5,000 lines are not
   highlighted.
 - **Dependencies are optimized in debug builds too** (`[profile.dev.package."*"] opt-level = 3`):
   without it syntect takes 150–370 ms per file; with it, 15–40 ms.
