@@ -1,4 +1,6 @@
 mod app;
+#[cfg(test)]
+mod app_tests;
 mod diff;
 mod fonts;
 mod git;
@@ -9,6 +11,8 @@ mod macos;
 mod review;
 mod settings;
 mod shell;
+#[cfg(test)]
+mod testutil;
 mod theme;
 mod ui;
 mod widgets;

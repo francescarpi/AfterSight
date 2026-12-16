@@ -14,7 +14,7 @@ Spanish.
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: reopens the last repository, or asks for one
-cargo test                   # diff parser tests (src/diff.rs)
+cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install)
 ```
@@ -22,6 +22,17 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - Commit messages: no `Co-Authored-By` trailer (or any other AI attribution).
 - The global pre-commit hook asks to confirm the author; it is already approved in this
   repo (`.git/.name_and_email_approved`).
+- **Tests** (`cargo test`, under a second):
+  - Unit tests next to the code: `diff.rs` (parser, changed words, rows, folds), `review.rs`,
+    `highlight.rs` (language detection), `git.rs` (parsing git output).
+  - Git tests in `git.rs` run against throwaway repositories (`testutil::TempRepo`: a temp
+    folder, fixed identity, the user's hooks skipped): status, diff per scope, untracked /
+    renamed / deleted files, `new_side`, repositories without commits.
+  - `app_tests.rs` runs a whole window with no screen: egui draws frames in memory
+    (`Context::run_ui`, outputs dropped with `drop_without_applying_deltas`) and the real
+    background threads load a temp repository. It walks every file in every view and scope,
+    expands folds, moves between files, and changes the selection mid-frame (a past panic).
+  - A bug fix comes with a test that fails without it.
 - Before calling something done: `cargo build` with no warnings, `cargo test` green and, if
   the UI changed, run it and look at it (screenshot).
 
@@ -41,6 +52,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `src/theme.rs` | Themes (one `Palette` each, with syntax colors), font sizes and egui style. |
 | `src/settings.rs` | User settings (theme, fonts, sizes) and their persistence. |
 | `src/fonts.rs` | Built-in fonts plus installed ones (listed with `fontdb`), installed in egui. |
+| `src/testutil.rs`, `src/app_tests.rs` | Tests only: temp git repositories, and headless tests of a whole window. |
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
 | `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `settings.rs` (⌘, panel). |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |

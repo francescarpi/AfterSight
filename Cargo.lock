@@ -148,6 +148,7 @@ dependencies = [
  "rfd",
  "skrifa",
  "syntect",
+ "tempfile",
  "two-face",
 ]
 

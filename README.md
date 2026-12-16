@@ -91,7 +91,7 @@ When opened from Finder, the app reopens the last repository (or asks for a fold
 
 ```sh
 cargo build
-cargo test                                          # diff parser and review marks tests
+cargo test                                          # unit, git and headless UI tests
 cargo test -q time_load -- --ignored --nocapture    # times git / parsing / highlighting
 ```
 

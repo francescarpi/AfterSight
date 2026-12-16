@@ -361,6 +361,129 @@ pub fn new_side(root: &Path, path: &str, scope: Scope) -> Result<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::{TempRepo, numbered, numbered_with};
+
+    fn entry<'a>(snap: &'a Snapshot, path: &str) -> &'a FileEntry {
+        snap.files.iter().find(|f| f.path == path).unwrap_or_else(|| panic!("{path} not in snapshot"))
+    }
+
+    /// A repository with one change of each kind:
+    /// - `mod.txt` modified, not staged
+    /// - `staged.txt` modified and staged, then modified again
+    /// - `old.txt` renamed to `new.txt` (staged)
+    /// - `gone.txt` deleted
+    /// - `fresh.txt` untracked
+    fn repo_with_changes() -> TempRepo {
+        let repo = TempRepo::new();
+        repo.write("mod.txt", &numbered(5));
+        repo.write("staged.txt", &numbered(5));
+        repo.write("old.txt", &numbered(30));
+        repo.write("gone.txt", "bye\n");
+        repo.commit_all("init");
+
+        repo.write("mod.txt", &numbered_with(5, &[(2, "changed")]));
+        repo.write("staged.txt", &numbered_with(5, &[(1, "staged")]));
+        repo.git(&["add", "staged.txt"]);
+        repo.write("staged.txt", &numbered_with(5, &[(1, "staged"), (5, "unstaged")]));
+        repo.git(&["mv", "old.txt", "new.txt"]);
+        repo.remove("gone.txt");
+        repo.write("fresh.txt", "one\ntwo\n");
+        repo
+    }
+
+    #[test]
+    fn snapshot_kinds_and_scopes() {
+        let repo = repo_with_changes();
+        let snap = snapshot(&repo.root()).unwrap();
+        assert_eq!(snap.branch, "main");
+        assert_eq!(snap.head.as_ref().map(|c| c.subject.as_str()), Some("init"));
+
+        let m = entry(&snap, "mod.txt");
+        assert_eq!(m.kind(Scope::All), Kind::Modified);
+        assert!(m.in_scope(Scope::Unstaged) && !m.in_scope(Scope::Staged));
+        assert_eq!(m.stats(Scope::All), Some(Stats { added: 1, deleted: 1 }));
+
+        let s = entry(&snap, "staged.txt");
+        assert!(s.in_scope(Scope::Staged) && s.in_scope(Scope::Unstaged));
+        assert_eq!(s.stats(Scope::All), Some(Stats { added: 2, deleted: 2 }));
+        assert_eq!(s.stats(Scope::Staged), Some(Stats { added: 1, deleted: 1 }));
+
+        let r = entry(&snap, "new.txt");
+        assert_eq!(r.kind(Scope::Staged), Kind::Renamed);
+        assert_eq!(r.orig_path.as_deref(), Some("old.txt"));
+
+        assert_eq!(entry(&snap, "gone.txt").kind(Scope::All), Kind::Deleted);
+
+        let u = entry(&snap, "fresh.txt");
+        assert_eq!(u.kind(Scope::All), Kind::Untracked);
+        assert!(u.is_untracked() && !u.in_scope(Scope::Staged) && u.in_scope(Scope::Unstaged));
+    }
+
+    #[test]
+    fn diff_per_scope() {
+        let repo = repo_with_changes();
+        let root = repo.root();
+        let snap = snapshot(&root).unwrap();
+        let s = entry(&snap, "staged.txt");
+
+        let staged = file_diff(&root, s, Scope::Staged).unwrap();
+        assert!(staged.contains("+staged") && !staged.contains("+unstaged"));
+        let unstaged = file_diff(&root, s, Scope::Unstaged).unwrap();
+        assert!(unstaged.contains("+unstaged") && !unstaged.contains("+staged"));
+        let all = file_diff(&root, s, Scope::All).unwrap();
+        assert!(all.contains("+staged") && all.contains("+unstaged"));
+    }
+
+    #[test]
+    fn diff_of_untracked_rename_and_delete() {
+        let repo = repo_with_changes();
+        let root = repo.root();
+        let snap = snapshot(&root).unwrap();
+
+        let fresh = crate::diff::parse(&file_diff(&root, entry(&snap, "fresh.txt"), Scope::All).unwrap());
+        let lines: Vec<_> = fresh.hunks[0].lines.iter().map(|l| (l.kind, l.text.as_str())).collect();
+        assert_eq!(lines, vec![(crate::diff::LineKind::Add, "one"), (crate::diff::LineKind::Add, "two")]);
+
+        // A pure rename has no content changes.
+        let renamed = crate::diff::parse(&file_diff(&root, entry(&snap, "new.txt"), Scope::All).unwrap());
+        assert!(renamed.hunks.is_empty() && !renamed.binary);
+
+        let gone = crate::diff::parse(&file_diff(&root, entry(&snap, "gone.txt"), Scope::All).unwrap());
+        assert_eq!(gone.hunks[0].lines[0].kind, crate::diff::LineKind::Del);
+        assert!(!crate::diff::has_both_sides(&gone));
+    }
+
+    #[test]
+    fn new_side_follows_the_scope() {
+        let repo = repo_with_changes();
+        let root = repo.root();
+        let index = new_side(&root, "staged.txt", Scope::Staged).unwrap();
+        let work = new_side(&root, "staged.txt", Scope::Unstaged).unwrap();
+        assert_eq!(index, numbered_with(5, &[(1, "staged")]));
+        assert_eq!(work, numbered_with(5, &[(1, "staged"), (5, "unstaged")]));
+        assert_eq!(new_side(&root, "staged.txt", Scope::All).unwrap(), work);
+    }
+
+    #[test]
+    fn repository_without_commits() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "hello\n");
+        repo.git(&["add", "a.txt"]);
+        let root = repo.root();
+        let snap = snapshot(&root).unwrap();
+        assert!(snap.head.is_none());
+        let a = entry(&snap, "a.txt");
+        assert_eq!(a.kind(Scope::Staged), Kind::Added);
+        let d = crate::diff::parse(&file_diff(&root, a, Scope::All).unwrap());
+        assert_eq!(d.hunks[0].lines[0].text, "hello");
+    }
+
+    #[test]
+    fn repo_root_from_a_subfolder() {
+        let repo = TempRepo::new();
+        repo.write("deep/er/f.txt", "x\n");
+        assert_eq!(repo_root(&repo.path().join("deep/er")).unwrap(), repo.root());
+    }
 
     #[test]
     fn parses_raw_records() {
