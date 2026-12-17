@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-17
+
 First release with a ready-made app.
 
 - Review the changes of a git repository file by file: unified and side-by-side views, changed
