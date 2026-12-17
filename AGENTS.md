@@ -157,8 +157,8 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   Esc closes the list first, then the panel. While it is open the plain-key shortcuts are off.
 - **Themes**: AfterSight Dark (default) and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
   Macchiato, Mocha), Solarized and Gruvbox (Dark and Light), Tokyo Night, One Dark, High Contrast
-  and Amber Phosphor, shown 4 per row. A test checks their contrast. The panel body scrolls
-  when the window is short.
+  and Amber Phosphor, shown 4 per row in a box two rows tall that scrolls, opened at the current
+  one. A test checks their contrast. The panel body scrolls when the window is short.
   Each is a `Palette` in `theme.rs` written as base colors; the tinted ones (added/deleted
   backgrounds, hunk header…) are derived, with stronger tints on light themes.
 - The palette and sizes are process-wide atomics read with `pal()`, `ui_font()`, `mono()`,

@@ -17,8 +17,11 @@ const PAD: f32 = 22.0;
 const GAP: f32 = 12.0;
 const LIST_ROW_H: f32 = 30.0;
 const SIZE_STEP: f32 = 0.5;
-/// Theme cards per row.
+/// Theme cards per row, and rows on view (the rest scrolls).
 const COLUMNS: usize = 4;
+const THEME_ROWS: usize = 2;
+const CARD_H: f32 = 118.0;
+const CARD_GAP: f32 = 8.0;
 
 /// Which font the inline font list is choosing.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,6 +37,8 @@ pub struct SettingsUi {
     pub search: String,
     /// Put the cursor in the search box on the next frame.
     focus_search: bool,
+    /// The theme list has been scrolled to the current theme.
+    theme_shown: bool,
 }
 
 pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
@@ -57,8 +62,8 @@ pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
             let max_h = (ctx.content_rect().height() - 240.0).max(200.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 18, bottom: 18 }).show(ui, |ui| {
-                    theme_section(ui, &mut shared.settings);
-                    ui.add_space(10.0);
+                    theme_section(ui, &mut shared.settings, &mut app.settings_ui);
+                    ui.add_space(22.0);
                     font_section(ui, &mut shared.settings, &mut shared.fonts, &mut app.settings_ui);
                     ui.add_space(14.0);
                     preview(ui);
@@ -110,25 +115,48 @@ fn section_title(ui: &mut Ui, title: &str, hint: &str) {
 
 // ---------- theme ----------
 
-fn theme_section(ui: &mut Ui, settings: &mut Settings) {
-    section_title(ui, "THEME", "applies instantly");
-    let card_w = (ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
-    for row in PALETTES.chunks(COLUMNS) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            for palette in row {
-                if theme_card(ui, palette, card_w, settings.theme == palette.id).clicked() {
-                    settings.theme = palette.id.to_owned();
-                }
-            }
-        });
-        ui.add_space(GAP);
+/// The theme cards, in a box of their own that scrolls.
+fn theme_section(ui: &mut Ui, settings: &mut Settings, state: &mut SettingsUi) {
+    let p = pal();
+    section_title(ui, "THEME", &format!("{} themes · applies instantly", PALETTES.len()));
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("themes")
+        .max_height(CARD_GAP + THEME_ROWS as f32 * (CARD_H + CARD_GAP))
+        .auto_shrink(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+    if !std::mem::replace(&mut state.theme_shown, true) {
+        // Open it where the current theme is.
+        let row = PALETTES.iter().position(|t| t.id == settings.theme).unwrap_or(0) / COLUMNS;
+        let last = PALETTES.len().div_ceil(COLUMNS).saturating_sub(THEME_ROWS);
+        area = area.vertical_scroll_offset(row.min(last) as f32 * (CARD_H + CARD_GAP));
     }
+    Frame::new().fill(p.bg).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(10)).show(ui, |ui| {
+        // Always in view, not only under the mouse: it tells that there are more themes.
+        let bar = &mut ui.spacing_mut().scroll;
+        bar.dormant_handle_opacity = bar.active_handle_opacity;
+        area.show(ui, |ui| {
+            // Room on the right for the scroll bar.
+            Frame::new().inner_margin(Margin { left: CARD_GAP as i8, right: CARD_GAP as i8 + 6, top: CARD_GAP as i8, bottom: 0 }).show(ui, |ui| {
+                let card_w = (ui.available_width() - CARD_GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+                for row in PALETTES.chunks(COLUMNS) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = CARD_GAP;
+                        for palette in row {
+                            if theme_card(ui, palette, card_w, settings.theme == palette.id).clicked() {
+                                settings.theme = palette.id.to_owned();
+                            }
+                        }
+                    });
+                    ui.add_space(CARD_GAP);
+                }
+            });
+        });
+    });
 }
 
 fn theme_card(ui: &mut Ui, palette: &Palette, width: f32, on: bool) -> egui::Response {
     let p = pal();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 118.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CARD_H), Sense::click());
     let painter = ui.painter();
     let hovered = response.hovered();
     let stroke = if on {
@@ -142,7 +170,7 @@ fn theme_card(ui: &mut Ui, palette: &Palette, width: f32, on: bool) -> egui::Res
     paint_mini(painter, mini, palette);
 
     let cy = mini.bottom() + 16.0;
-    let radio = pos2(rect.left() + 16.0, cy);
+    let radio = pos2(rect.left() + 15.0, cy);
     if on {
         painter.circle_filled(radio, 7.0, p.accent);
         painter.circle_filled(radio, 3.0, p.panel_2);

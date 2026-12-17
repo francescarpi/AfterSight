@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- The themes in the settings are in a box that scrolls, so the fonts below are always in view.
+
 ## 0.3.0 - 2026-12-17
 
 - Six more themes: Gruvbox Dark and Light, Tokyo Night, One Dark, High Contrast and Amber Phosphor.
