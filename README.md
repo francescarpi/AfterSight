@@ -6,6 +6,13 @@
 
 <p align="center">A fast desktop app to review the changes in a git repository, file by file.</p>
 
+<p align="center">
+  <a href="https://github.com/francescarpi/AfterSight/releases/latest"><img src="https://img.shields.io/github/v/release/francescarpi/AfterSight" alt="Latest release"></a>
+  <a href="https://github.com/francescarpi/AfterSight/releases/latest"><img src="https://img.shields.io/github/downloads/francescarpi/AfterSight/latest/total?label=latest%20release%20downloads" alt="Downloads of the latest release"></a>
+  <a href="https://github.com/francescarpi/AfterSight/releases"><img src="https://img.shields.io/github/downloads/francescarpi/AfterSight/total?label=total%20downloads" alt="Total downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/francescarpi/AfterSight" alt="MIT license"></a>
+</p>
+
 ---
 
 AfterSight shows which files changed in a repository and the diff of each one, with syntax
