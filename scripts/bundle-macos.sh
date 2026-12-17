@@ -2,7 +2,6 @@
 # Builds AfterSight.app (macOS) in target/bundle/.
 #
 #   scripts/bundle-macos.sh               # release build for this Mac's architecture
-#   scripts/bundle-macos.sh --universal   # Apple Silicon + Intel in one binary
 #   scripts/bundle-macos.sh --install     # also copy it to /Applications
 #   scripts/bundle-macos.sh --sign        # sign with the Developer ID certificate
 #
@@ -15,15 +14,13 @@ APP_NAME="AfterSight"
 BIN_NAME="aftersight"
 BUNDLE_ID="dev.aftersight.app"
 
-universal=false
 install=false
 sign=false
 for arg in "$@"; do
     case "$arg" in
-        --universal) universal=true ;;
         --install) install=true ;;
         --sign) sign=true ;;
-        -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $arg (see --help)" >&2; exit 1 ;;
     esac
 done
@@ -37,31 +34,12 @@ out="target/bundle"
 app="$out/$APP_NAME.app"
 
 # 1. Binary.
-if $universal; then
-    targets=(aarch64-apple-darwin x86_64-apple-darwin)
-    installed="$(rustup target list --installed)"
-    for t in "${targets[@]}"; do
-        grep -qx "$t" <<<"$installed" || { echo "Missing Rust target $t: run 'rustup target add $t'." >&2; exit 1; }
-    done
-    # rustup's cargo: another one first in the PATH (Homebrew's) only builds for this Mac.
-    # Its strip tool does not always work, so macOS's does that below.
-    PATH="$(dirname "$(rustup which cargo)"):$PATH" CARGO_PROFILE_RELEASE_STRIP=none \
-        cargo build --release --target "${targets[0]}" --target "${targets[1]}"
-    bin="$out/$BIN_NAME-universal"
-    mkdir -p "$out"
-    lipo -create -output "$bin" \
-        "target/aarch64-apple-darwin/release/$BIN_NAME" \
-        "target/x86_64-apple-darwin/release/$BIN_NAME"
-    strip -S "$bin"
-else
-    cargo build --release
-    bin="target/release/$BIN_NAME"
-fi
+cargo build --release
 
 # 2. Bundle layout.
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/$BIN_NAME"
+cp "target/release/$BIN_NAME" "$app/Contents/MacOS/$BIN_NAME"
 
 # 3. Icon: every size macOS asks for, from the 1024 px PNG (rendered from design/icon.svg).
 iconset="$out/AppIcon.iconset"

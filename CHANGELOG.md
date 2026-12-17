@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- The app is now only for Macs with Apple Silicon, and the download is smaller.
+
 ## 0.2.0 - 2026-12-17
 
 First release with a ready-made app.

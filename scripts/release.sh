@@ -8,9 +8,9 @@
 # version, tags it and publishes the release: if anything fails before that, the repository
 # is left as it was. The notes are the "Unreleased" section of CHANGELOG.md.
 #
-# Needs: a "Developer ID Application" certificate, `gh` logged in, both Rust targets
-# (rustup target add aarch64-apple-darwin x86_64-apple-darwin) and, once, the credentials for
-# notarizing (the password is an app-specific one, from account.apple.com):
+# Needs: a Mac with Apple Silicon (the only one it builds for), a "Developer ID Application"
+# certificate, `gh` logged in and, once, the credentials for notarizing (the password is an
+# app-specific one, from account.apple.com):
 #
 #   xcrun notarytool store-credentials aftersight --apple-id YOU --team-id TEAM
 set -euo pipefail
@@ -43,6 +43,7 @@ section() {
 }
 
 step "Checks"
+[[ "$(uname -sm)" == "Darwin arm64" ]] || die "releases are built on a Mac with Apple Silicon"
 current="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 newest="$(printf '%s\n%s\n' "$current" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
 [[ "$version" != "$current" && "$newest" == "$version" ]] || die "$version is not newer than $current"
@@ -79,10 +80,10 @@ step "Tests"
 cargo test --quiet
 
 step "Build and sign"
-scripts/bundle-macos.sh --universal --sign
+scripts/bundle-macos.sh --sign
 app="$out/AfterSight.app"
 [[ "$("$app/Contents/MacOS/aftersight" --version)" == "aftersight $version" ]] || die "the app built is not $version"
-zip="$out/AfterSight-$version-macos.zip"
+zip="$out/AfterSight-$version-macos-arm64.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 

@@ -17,7 +17,7 @@ cargo run                    # no path: reopens the last repository, or asks for
 cargo run -- --help          # the commands without a window (wait, status, mcp)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
-scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install, --sign)
+scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--install, --sign)
 scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 ```
 
@@ -281,9 +281,8 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   Actions, so the certificate and the notarizing credentials (a `notarytool` keychain profile
   called `aftersight`) never leave it. Nothing is committed or pushed until the app is
   built, signed and notarized, and the script asks before publishing. The asset is
-  `AfterSight-<version>-macos.zip`, for Apple Silicon and Intel.
-- The universal build uses rustup's cargo even if Homebrew's comes first in the `PATH`:
-  Homebrew's Rust has no Intel target.
+  `AfterSight-<version>-macos-arm64.zip`: only for Apple Silicon, for now (0.2.0 also had
+  Intel, and its asset has no `-arm64`).
 - Opened from Finder there is no path argument, so the app reopens the last repository or
   asks for a folder.
 

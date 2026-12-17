@@ -118,10 +118,12 @@ to review, so `aftersight status` also works as a check before a commit.
 
 ## macOS app
 
+Download it from the [latest release](https://github.com/francescarpi/aftersight/releases/latest)
+(Apple Silicon), or build it:
+
 ```sh
-scripts/bundle-macos.sh              # builds target/bundle/AfterSight.app
-scripts/bundle-macos.sh --universal  # Apple Silicon + Intel
-scripts/bundle-macos.sh --install    # also copies it to /Applications
+scripts/bundle-macos.sh            # builds target/bundle/AfterSight.app
+scripts/bundle-macos.sh --install  # also copies it to /Applications
 ```
 
 The bundle is signed ad hoc, which is fine for your own Mac. The ones to share are made with
