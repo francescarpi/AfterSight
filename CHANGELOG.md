@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- Six more themes: Gruvbox Dark and Light, Tokyo Night, One Dark, High Contrast and Amber Phosphor.
+
 ## 0.2.2 - 2026-12-17
 
 - macOS: dragging the window by the top part of its bar no longer starts two drags at once,

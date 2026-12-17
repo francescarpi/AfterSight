@@ -156,7 +156,8 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   The font list opens inside the panel (not a floating popup) so Esc and clicks stay simple:
   Esc closes the list first, then the panel. While it is open the plain-key shortcuts are off.
 - **Themes**: AfterSight Dark (default) and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
-  Macchiato, Mocha) and Solarized Dark and Light, shown 4 per row. The panel body scrolls
+  Macchiato, Mocha), Solarized and Gruvbox (Dark and Light), Tokyo Night, One Dark, High Contrast
+  and Amber Phosphor, shown 4 per row. A test checks their contrast. The panel body scrolls
   when the window is short.
   Each is a `Palette` in `theme.rs` written as base colors; the tinted ones (added/deleted
   backgrounds, hunk header…) are derived, with stronger tints on light themes.

@@ -165,7 +165,7 @@ const SOLARIZED_SYNTAX: [u32; 10] =
     [0x586e75, 0x2aa198, 0xd33682, 0x859900, 0x6c71c4, 0xb58900, 0x268bd2, 0xcb4b16, 0x6c71c4, 0x268bd2];
 
 /// Every theme, in the order the settings show them. The first one is the default.
-pub static PALETTES: [Palette; 10] = [
+pub static PALETTES: [Palette; 16] = [
     palette(Base {
         id: "aftersight-dark",
         name: "AfterSight Dark",
@@ -397,6 +397,148 @@ pub static PALETTES: [Palette; 10] = [
         stat_empty: 0xddd6c1,
         syntax: SOLARIZED_SYNTAX,
     }),
+    // Gruvbox colors: https://github.com/morhetz/gruvbox (MIT).
+    palette(Base {
+        id: "gruvbox-dark",
+        name: "Gruvbox Dark",
+        dark: true,
+        bg: 0x282828,
+        panel: 0x1d2021,
+        panel_2: 0x32302f,
+        selected: 0x504945,
+        seg_on: 0x504945,
+        border: 0x3c3836,
+        text: 0xebdbb2,
+        muted: 0xa89984,
+        faint: 0x7c6f64,
+        accent: 0xfe8019,
+        on_accent: 0x1d2021,
+        add: 0xb8bb26,
+        del: 0xfb4934,
+        modified: 0xfabd2f,
+        untracked: 0x83a598,
+        hunk_text: 0xd79921,
+        stat_empty: 0x504945,
+        syntax: [0x928374, 0xb8bb26, 0xd3869b, 0xfb4934, 0xfe8019, 0xfabd2f, 0x8ec07c, 0x8ec07c, 0x83a598, 0x83a598],
+    }),
+    palette(Base {
+        id: "gruvbox-light",
+        name: "Gruvbox Light",
+        dark: false,
+        bg: 0xfbf1c7,
+        panel: 0xf2e5bc,
+        panel_2: 0xebdbb2,
+        selected: 0xe0cfa5,
+        seg_on: 0xfbf1c7,
+        border: 0xd5c4a1,
+        text: 0x3c3836,
+        muted: 0x6b5f56,
+        faint: 0xa89984,
+        accent: 0xaf3a03,
+        on_accent: 0xfbf1c7,
+        add: 0x79740e,
+        del: 0x9d0006,
+        modified: 0xb57614,
+        untracked: 0x076678,
+        hunk_text: 0xaf3a03,
+        stat_empty: 0xd5c4a1,
+        syntax: [0x7c6f64, 0x79740e, 0x8f3f71, 0x9d0006, 0xaf3a03, 0xb57614, 0x427b58, 0x427b58, 0x076678, 0x076678],
+    }),
+    // Tokyo Night colors: https://github.com/folke/tokyonight.nvim (Apache-2.0).
+    palette(Base {
+        id: "tokyo-night",
+        name: "Tokyo Night",
+        dark: true,
+        bg: 0x1a1b26,
+        panel: 0x16161e,
+        panel_2: 0x1f2130,
+        selected: 0x292e42,
+        seg_on: 0x2f354d,
+        border: 0x292e42,
+        text: 0xc0caf5,
+        muted: 0x848cb5,
+        faint: 0x565f89,
+        accent: 0x7aa2f7,
+        on_accent: 0x16161e,
+        add: 0x9ece6a,
+        del: 0xf7768e,
+        modified: 0xe0af68,
+        untracked: 0x7dcfff,
+        hunk_text: 0xbb9af7,
+        stat_empty: 0x414868,
+        syntax: [0x6b74a3, 0x9ece6a, 0xff9e64, 0xbb9af7, 0x89ddff, 0x2ac3de, 0x7aa2f7, 0x7dcfff, 0xe0af68, 0xf7768e],
+    }),
+    // One Dark colors: https://github.com/atom/one-dark-syntax (MIT).
+    palette(Base {
+        id: "one-dark",
+        name: "One Dark",
+        dark: true,
+        bg: 0x282c34,
+        panel: 0x21252b,
+        panel_2: 0x2f343e,
+        selected: 0x3a3f4b,
+        seg_on: 0x3e4451,
+        border: 0x383d48,
+        text: 0xabb2bf,
+        muted: 0x8b93a2,
+        faint: 0x5c6370,
+        accent: 0x61afef,
+        on_accent: 0x21252b,
+        add: 0x98c379,
+        del: 0xe06c75,
+        modified: 0xe5c07b,
+        untracked: 0x56b6c2,
+        hunk_text: 0xc678dd,
+        stat_empty: 0x3e4451,
+        syntax: [0x7f848e, 0x98c379, 0xd19a66, 0xc678dd, 0x56b6c2, 0xe5c07b, 0x61afef, 0x56b6c2, 0xd19a66, 0xe06c75],
+    }),
+    palette(Base {
+        id: "high-contrast",
+        name: "High Contrast",
+        dark: true,
+        bg: 0x000000,
+        panel: 0x000000,
+        panel_2: 0x141414,
+        selected: 0x2e2e2e,
+        seg_on: 0x3a3a3a,
+        border: 0x8c8c8c,
+        text: 0xffffff,
+        muted: 0xdcdcdc,
+        faint: 0xa8a8a8,
+        accent: 0xffd60a,
+        on_accent: 0x000000,
+        add: 0x3dff6e,
+        del: 0xff6b6b,
+        modified: 0xffb000,
+        untracked: 0x5cc8ff,
+        hunk_text: 0xffe666,
+        stat_empty: 0x4d4d4d,
+        syntax: [0xb8b8b8, 0x9dff8a, 0xffb86b, 0xff9cf5, 0xffffff, 0x7fdcff, 0xffe45c, 0x7fffe9, 0xd0d0d0, 0xff9c9c],
+    }),
+    // Like an old monitor: shades of amber, but the diff keeps its green and red.
+    palette(Base {
+        id: "amber-phosphor",
+        name: "Amber Phosphor",
+        dark: true,
+        bg: 0x120b02,
+        panel: 0x0d0801,
+        panel_2: 0x1c1204,
+        selected: 0x3a2506,
+        seg_on: 0x46300a,
+        border: 0x3a2709,
+        text: 0xffb733,
+        muted: 0xc78a2b,
+        faint: 0x7d5a20,
+        accent: 0xffcc4d,
+        on_accent: 0x120b02,
+        add: 0x8fe04a,
+        del: 0xff6a4d,
+        modified: 0xffe08a,
+        untracked: 0xe8a860,
+        hunk_text: 0xd99a2e,
+        stat_empty: 0x46300a,
+        syntax: [0x9a6f28, 0xffd98a, 0xff9a3c, 0xffcf5c, 0xd99a2e, 0xffe7b0, 0xfff0c2, 0xffa94d, 0xc78a2b, 0xffcf5c],
+    }),
 ];
 
 static THEME: AtomicUsize = AtomicUsize::new(0);
@@ -536,4 +678,37 @@ pub fn apply(ctx: &egui::Context) {
         style.text_styles.insert(egui::TextStyle::Button, ui_font(12.5));
         style.text_styles.insert(egui::TextStyle::Monospace, mono(12.5));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG contrast between two opaque colors: 1 (the same) to 21 (black on white).
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |c: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn themes_are_readable() {
+        for (i, p) in PALETTES.iter().enumerate() {
+            assert!(PALETTES[..i].iter().all(|q| q.id != p.id && q.name != p.name), "{} is twice", p.id);
+            let checks = [("text", p.text, p.bg, 4.5), ("selected text", p.text, p.selected, 4.0), ("muted", p.muted, p.panel, 3.0), ("button", p.on_accent, p.accent, 3.0)];
+            for (what, color, on, least) in checks {
+                let c = contrast(color, on);
+                assert!(c >= least, "{}: {what} has a contrast of {c:.1}", p.id);
+            }
+            assert_eq!(p.dark, contrast(p.bg, Color32::WHITE) > contrast(p.bg, Color32::BLACK), "{}", p.id);
+        }
+        let high = PALETTES.iter().find(|p| p.id == "high-contrast").unwrap();
+        let s = &high.syntax;
+        for c in [high.text, high.muted, high.add, high.del, s.comment, s.string, s.number, s.keyword, s.type_, s.function] {
+            assert!(contrast(c, high.bg) >= 7.0, "{c:?}");
+        }
+    }
 }

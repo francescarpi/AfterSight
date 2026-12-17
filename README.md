@@ -42,7 +42,8 @@ command line, so what you see is exactly what `git diff` shows.
 - **Updates itself** (macOS app): it tells you when there is a new version, and installs it
   when you click.
 - **Themes**: AfterSight Dark and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
-  Macchiato, Mocha) and Solarized Dark and Light.
+  Macchiato, Mocha), Solarized and Gruvbox (Dark and Light), Tokyo Night, One Dark, High Contrast
+  and Amber Phosphor.
 - **Fonts and sizes**: pick any installed font for the interface and any monospaced one for
   code; Inter and Fira Code are built in.
 
