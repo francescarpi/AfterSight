@@ -42,6 +42,16 @@ pub fn show(app: &mut App, shared: &mut Shared, ui: &mut Ui) {
     }
 }
 
+/// Whether macOS is already dragging the window, because the press was on its own title bar.
+fn native_drag(ui: &Ui) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(press) = ui.input(|i| i.pointer.press_origin()) {
+        return crate::macos::drags_from(press.y * ui.ctx().zoom_factor());
+    }
+    let _ = ui;
+    false
+}
+
 fn top_bar(app: &mut App, ui: &mut Ui) {
     // Leave room for the traffic lights (≈ 52 pt wide) plus the same margin on their right.
     let left = if CUSTOM_TITLEBAR { 92 } else { 16 };
@@ -51,7 +61,8 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             if CUSTOM_TITLEBAR {
                 let bg = ui.interact(ui.max_rect(), ui.scope_id().with("drag"), Sense::click_and_drag());
-                if bg.drag_started() {
+                // Never both: with two drags at once the window can end up somewhere else.
+                if bg.drag_started() && !native_drag(ui) {
                     ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
                 }
                 if bg.double_clicked() {

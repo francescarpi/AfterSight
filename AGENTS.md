@@ -248,6 +248,11 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   the traffic lights and is the window's drag area (double click maximizes). The traffic
   lights are centered in the 52 pt top bar with `Frame::set_traffic_lights_position`, called
   every frame (AppKit resets them on each layout); see `TOP_BAR_H` / `TRAFFIC_LIGHTS_LEFT`.
+- The invisible native title bar is still there (32 pt on macOS 27, whatever `TOP_BAR_H` is) and
+  macOS drags the window from it by itself, so the app sends `StartDrag` only for presses
+  below it (`macos::drags_from`): never both. Not solved with `setMovable(false)`, because
+  macOS would then leave the window behind when a screen is unplugged.
+- Our windows' class is `NSKVONotifying_WinitWindow` at run time, not `WinitWindow`.
 - In egui, `ui.vertical` inside a centered horizontal layout still sticks to the top. To
   center a multi-line block (like the repo name over its path), allocate its exact size and
   paint it (`repo_title` in `ui/mod.rs`).

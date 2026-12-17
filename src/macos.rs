@@ -1,5 +1,6 @@
 //! macOS only: the native menu bar and the traffic lights of every window.
 
+use std::ffi::CStr;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
@@ -157,11 +158,26 @@ pub fn position_traffic_lights(zoom: f32, title_bar_y: Rangef, left_margin: f32)
     let Some(mtm) = MainThreadMarker::new() else { return };
     for window in NSApplication::sharedApplication(mtm).windows().iter() {
         // Only our own windows: not the open panel, the About box or the menus.
-        if window.class().name().to_str() != Ok("WinitWindow") {
+        if !is_ours(window.class().name()) {
             continue;
         }
         position_in(&window, zoom * title_bar_y, zoom * left_margin);
     }
+}
+
+/// Whether a window of this class was created by winit. While somebody observes one of its
+/// properties (winit does), macOS gives the window a subclass: "NSKVONotifying_WinitWindow".
+fn is_ours(class: &CStr) -> bool {
+    class.to_bytes().ends_with(b"WinitWindow")
+}
+
+/// Whether macOS itself drags the focused window from `y` (native points from its top). It
+/// does in the native title bar, which is invisible but still there, and shorter than ours.
+pub fn drags_from(y: f32) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let Some(window) = NSApplication::sharedApplication(mtm).keyWindow() else { return false };
+    let content = window.contentLayoutRect();
+    (y as f64) < window.frame().size.height - (content.origin.y + content.size.height)
 }
 
 fn position_in(ns_window: &NSWindow, title_bar_y: Rangef, left_margin: f32) -> Option<()> {
@@ -221,4 +237,17 @@ fn position_in(ns_window: &NSWindow, title_bar_y: Rangef, left_margin: f32) -> O
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_our_windows() {
+        assert!(is_ours(c"WinitWindow"));
+        assert!(is_ours(c"NSKVONotifying_WinitWindow"));
+        assert!(!is_ours(c"NSOpenPanel"));
+        assert!(!is_ours(c"NSKVONotifying_TUINSWindow"));
+    }
 }
