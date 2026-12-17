@@ -6,10 +6,11 @@
 //! - `reviewed`: the marks (see `review.rs`); written by the window.
 //! - `request.json`: an agent is waiting, and what it says it did. Rewritten while it waits,
 //!   so an old one means the agent is gone.
-//! - `drafts.json`: comments not sent yet; only the window uses it, except that an agent
-//!   is never told "approved" while there are some.
-//! - `approved.json`: an agent was told that everything is reviewed, so the window closes.
-//! - `feedback.json`: comments sent; the agent's side removes them once delivered.
+//! - `drafts.json`: the reviewer's comments until every file is reviewed; only the window uses
+//!   it, except that an agent is never told "approved" while there are some.
+//! - `feedback.json`: the comments of a complete review, for the agent waiting; its side removes
+//!   them once delivered.
+//! - `finished.json`: an agent was told how the review ended, so the window closes.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -159,21 +160,21 @@ pub struct Handoff {
     dir: Option<PathBuf>,
     /// An agent is waiting for the review: its summary of the changes (may be empty).
     pub request: Option<String>,
-    /// Comments not sent yet, at most one on the same place.
+    /// Comments the agent does not have yet, at most one on the same place.
     pub drafts: Vec<Comment>,
     /// Comments sent that no agent has picked up yet.
     pub undelivered: usize,
-    /// An agent was told that everything is reviewed.
-    pub approved: bool,
+    /// An agent was told how the review ended: approved, or with comments.
+    pub finished: bool,
 }
 
 impl Handoff {
     pub fn load(git_dir: Option<PathBuf>) -> Self {
         let dir = git_dir.map(|d| d.join(review::DIR));
         let drafts = dir.as_ref().map(|d| read_comments(&d.join("drafts.json"))).unwrap_or_default();
-        // An approval is for the window that was open then, not for one opened later.
+        // It is for the window that was open then, not for one opened later.
         if let Some(d) = &dir {
-            let _ = remove(&d.join("approved.json"));
+            let _ = remove(&d.join("finished.json"));
         }
         let mut h = Handoff { dir, drafts, ..Default::default() };
         h.poll();
@@ -190,7 +191,7 @@ impl Handoff {
             .and_then(|_| read_json(&file))
             .map(|v| v["summary"].as_str().unwrap_or_default().to_owned());
         self.undelivered = read_comments(&dir.join("feedback.json")).len();
-        self.approved = dir.join("approved.json").exists();
+        self.finished = dir.join("finished.json").exists();
     }
 
     /// The draft on the same place as `comment`.
@@ -224,7 +225,7 @@ impl Handoff {
         self.dir.as_ref().map_or(Ok(()), |d| write_comments(&d.join("drafts.json"), &self.drafts))
     }
 
-    /// Hand the drafts to the agent (the one waiting, or the next one that asks).
+    /// Hand the drafts to the agent.
     pub fn send(&mut self) -> Result<(), String> {
         let Some(dir) = &self.dir else { return Ok(()) };
         let file = dir.join("feedback.json");
@@ -246,9 +247,9 @@ pub struct Status {
     pub files: Vec<String>,
     /// The ones still to review.
     pub pending: Vec<String>,
-    /// Comments sent and not delivered yet.
+    /// Comments of a complete review, not delivered yet.
     pub feedback: Vec<Comment>,
-    /// Comments the reviewer is still writing.
+    /// Comments so far in a review that is not complete.
     pub drafts: usize,
 }
 
@@ -317,7 +318,7 @@ impl Status {
                     text += &format!(" Still to review:\n{}", list(&self.pending));
                 }
                 if self.drafts > 0 {
-                    text += "\nThe user is writing comments.";
+                    text += "\nThe user is leaving comments: you get them when the review is complete.";
                 }
                 text.trim_end().to_owned()
             }
@@ -374,7 +375,7 @@ impl Review {
             Some(s) => s.to_owned(),
             None => read_json(&file).and_then(|v| v["summary"].as_str().map(str::to_owned)).unwrap_or_default(),
         };
-        let _ = remove(&self.file("approved.json"));
+        let _ = remove(&self.file("finished.json"));
         write_json(&file, &json!({ "summary": summary }))
     }
 
@@ -383,15 +384,15 @@ impl Review {
         let _ = remove(&self.file("request.json"));
     }
 
-    /// `status` reached the agent. If it was the approval, the window is told; if it had
+    /// `status` reached the agent. If the review is over, the window is told; if it had
     /// comments, they are not delivered again (any sent in the meantime stay for next time).
     pub fn delivered(&self, status: &Status) {
-        if status.outcome() == Outcome::Approved {
-            let _ = write_json(&self.file("approved.json"), &json!({}));
-        }
         let file = self.file("feedback.json");
         let now = read_comments(&file);
         let _ = write_comments(&file, now.get(status.feedback.len()..).unwrap_or_default());
+        if matches!(status.outcome(), Outcome::Approved | Outcome::ChangesRequested) {
+            let _ = write_json(&self.file("finished.json"), &json!({}));
+        }
     }
 
     /// Wait until there is something to tell the agent, `timeout` passes or `cancelled`
@@ -498,7 +499,7 @@ mod tests {
         let mut w = window(&review);
         w.set_draft(on_file("a.txt", " rename this ")).unwrap();
         mark(&review, &["a.txt", "b.txt"]);
-        // Everything is reviewed, but there is a comment still to send.
+        // Everything is reviewed, but the window has not handed over the comment yet.
         assert_eq!(review.status().unwrap().outcome(), Outcome::Pending);
         assert_eq!(window(&review).drafts, [on_file("a.txt", "rename this")], "drafts survive a restart");
 
@@ -513,9 +514,11 @@ mod tests {
         review.delivered(&status);
         let next = review.status().unwrap();
         assert_eq!(next.feedback, [on_file("b.txt", "and this")]);
+        assert!(!std::mem::take(&mut w.finished));
         review.delivered(&next);
         w.poll();
         assert_eq!(w.undelivered, 0);
+        assert!(w.finished, "the window knows it can close");
     }
 
     #[test]

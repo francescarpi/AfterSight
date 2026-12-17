@@ -71,6 +71,8 @@ pub struct App {
     pub snapshot: Option<Snapshot>,
     pub scope: Scope,
     pub view: ViewMode,
+    /// The whole sidebar, or only the narrow strip with the progress.
+    pub sidebar_open: bool,
     pub filter: String,
     pub selected: Option<String>,
     /// When the current selection was made (to delay the "loading" message).
@@ -116,18 +118,19 @@ pub struct App {
     pub open_elsewhere: Vec<PathBuf>,
     /// Repositories opened in this window since the last frame (for the recent list).
     pub opened: Vec<PathBuf>,
-    /// The agent that asked for the review knows that everything is reviewed: the window can close.
+    /// The agent that asked for the review knows how it ended: the window can close.
     pub finished: bool,
     egui_ctx: egui::Context,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, view: ViewMode) -> Self {
+    pub fn new(ctx: &egui::Context, view: ViewMode, sidebar_open: bool) -> Self {
         App {
             repo: None,
             snapshot: None,
             scope: Scope::All,
             view,
+            sidebar_open,
             filter: String::new(),
             selected: None,
             selected_at: Instant::now(),
@@ -253,9 +256,10 @@ impl App {
                                 self.snapshot = Some(snap);
                             }
                             self.error = None;
+                            self.hand_over_comments();
                             // Never close on a comment being written.
                             self.finished =
-                                self.handoff.approved && self.comment.is_none() && self.handoff.drafts.is_empty();
+                                self.handoff.finished && self.comment.is_none() && self.handoff.drafts.is_empty();
                         }
                         Err(e) => self.error = Some(e),
                     }
@@ -357,6 +361,10 @@ impl App {
             None
         };
         self.reviews.set(&file, reviewed);
+        if self.all_reviewed() {
+            // The review is over: see about the agent now, not at the next refresh.
+            self.refresh();
+        }
         if let Some(next) = next {
             self.select(next);
         }
@@ -429,9 +437,14 @@ impl App {
         }
     }
 
-    /// Send the comments to the agent. Their files go back to pending: they count as
-    /// reviewed again once the user has seen what the agent did about them.
-    pub fn send_comments(&mut self) {
+    /// Once every file is reviewed, the agent waiting gets the comments. With none waiting they
+    /// stay as drafts, which can still be changed, until one asks. Their files go back to
+    /// pending: they count as reviewed again once the user has seen what the agent did.
+    fn hand_over_comments(&mut self) {
+        let over = self.all_reviewed() && self.comment.is_none() && self.handoff.request.is_some();
+        if !over || self.handoff.drafts.is_empty() {
+            return;
+        }
         let files = self.snapshot.iter().flat_map(|s| &s.files);
         for f in files.filter(|f| self.handoff.drafts.iter().any(|c| c.path == f.path)) {
             if self.reviews.is_reviewed(f) {
@@ -621,6 +634,9 @@ impl App {
             if i.consume_key(Modifiers::COMMAND, Key::Comma) {
                 actions.push("settings");
             }
+            if i.consume_key(Modifiers::COMMAND, Key::S) {
+                actions.push("toggle-sidebar");
+            }
             if self.settings_open || self.comment.is_some() {
                 return; // the open panel takes the keyboard
             }
@@ -664,7 +680,11 @@ impl App {
             match action {
                 "refresh" => self.refresh(),
                 "open" => self.pick_folder(),
-                "filter" => self.focus_filter = true,
+                "filter" => {
+                    self.sidebar_open = true;
+                    self.focus_filter = true;
+                }
+                "toggle-sidebar" => self.sidebar_open = !self.sidebar_open,
                 "settings" => self.settings_open = !self.settings_open,
                 "unfocus" => ctx.memory_mut(|m| m.stop_text_input()),
                 "next-file" => self.move_selection(1),

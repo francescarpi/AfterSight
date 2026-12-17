@@ -18,6 +18,7 @@ use crate::update::{self, State, Updates};
 
 /// Keys in eframe's storage.
 const VIEW_KEY: &str = "view";
+const SIDEBAR_KEY: &str = "sidebar_open";
 /// Repository of the last focused window, reopened on start when no path is given.
 const LAST_REPO_KEY: &str = "last_repo";
 /// Recently opened repositories, most recent first, one per line.
@@ -86,6 +87,7 @@ impl Shell {
         let ctx = &cc.egui_ctx;
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
         let view = get(VIEW_KEY).and_then(|v| ViewMode::from_key(&v)).unwrap_or(ViewMode::Unified);
+        let sidebar_open = get(SIDEBAR_KEY).is_none_or(|v| v != "false");
         let last_repo = get(LAST_REPO_KEY).map(PathBuf::from);
         let mut recent: Vec<PathBuf> =
             get(RECENT_KEY).map(|s| lines(&s)).unwrap_or_default();
@@ -93,7 +95,7 @@ impl Shell {
             recent.extend(last_repo.clone());
         }
 
-        let mut main = App::new(ctx, view);
+        let mut main = App::new(ctx, view, sidebar_open);
         // No path argument: reopen the last repository if it still exists, else ask.
         let mut reopen: Vec<PathBuf> = get(REOPEN_KEY).map(|s| lines(&s)).unwrap_or_default();
         reopen.retain(|p| p.is_dir());
@@ -166,7 +168,7 @@ impl Shell {
         }
 
         let opener = &self.windows[from];
-        let mut app = App::new(ctx, opener.app.view);
+        let mut app = App::new(ctx, opener.app.view, opener.app.sidebar_open);
         app.open(&root);
         // The title goes in the builder: a title command sent before the window exists is lost.
         let title = window_title(&app);
@@ -262,7 +264,7 @@ impl Shell {
         self.shared.fonts.update(ctx, settings.ui_font.as_deref(), settings.code_font.as_deref());
     }
 
-    /// Close the windows whose review an agent asked for, once the agent knows it is complete.
+    /// Close the windows whose review an agent asked for, once the agent knows how it ended.
     fn close_finished(&mut self, ctx: &egui::Context) {
         for i in (0..self.windows.len()).rev() {
             if !std::mem::take(&mut self.windows[i].app.finished) {
@@ -319,6 +321,7 @@ impl eframe::App for Shell {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         let focused = &self.windows[self.focused_index()].app;
         storage.set_string(VIEW_KEY, focused.view.key().to_owned());
+        storage.set_string(SIDEBAR_KEY, focused.sidebar_open.to_string());
         let last = focused.repo.as_ref().or_else(|| self.windows.iter().find_map(|w| w.app.repo.as_ref()));
         if let Some(repo) = last {
             storage.set_string(LAST_REPO_KEY, repo.to_string_lossy().into_owned());

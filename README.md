@@ -79,6 +79,7 @@ cargo run --release                    # no path: reopens the last repository, o
 | `c` | Comment on the file, to request changes from a coding agent |
 | `Shift+C` | Comment on the whole change |
 | `v` | Toggle unified / side-by-side view |
+| `⌘S` | Reduce the sidebar to a strip with the progress, or expand it |
 | `⌘P` | Filter files (`Esc` leaves the filter) |
 | `⌘R` | Refresh |
 | `⌘O` | Open a repository (in a new window if this one already shows one) |
@@ -105,10 +106,12 @@ From then on, when an agent finishes its changes:
    waits. A bar in the window says so, with a summary of what it did.
 2. You review. `r` marks a file as reviewed. To request changes, click the `+` next to a line
    (drag over the line numbers for several), or comment on the file (`c`) or on the whole
-   change (`Shift+C`). **Send comments** gives them all to the agent, with the code they are
-   on; it makes the changes and asks again. Files it touches go back to *to review*.
-3. When everything is reviewed, the agent is told, and suggests committing and pushing.
-   The window closes by itself.
+   change (`Shift+C`). Until the review is complete you can still edit or delete them.
+3. When every file is marked as reviewed, the window closes by itself and the agent gets all
+   your comments, with the code they are on. It makes the changes and opens the app again: the
+   files you commented on and the ones it touched are back in *to review*.
+4. When everything is reviewed and there are no comments, the agent suggests committing and
+   pushing.
 
 Agents cannot mark files as reviewed: only you can. To make sure an agent always asks, add
 something like this to your `AGENTS.md` or `CLAUDE.md`:
@@ -123,7 +126,7 @@ aftersight wait -m "What I changed"   # opens the repository, waits, prints the 
 aftersight status                     # how the review is going, without waiting
 ```
 
-Both exit with 0 when everything is reviewed, 2 if you sent comments and 3 if files are still
+Both exit with 0 when everything is reviewed, 2 if you left comments and 3 if files are still
 to review, so `aftersight status` also works as a check before a commit.
 
 ## macOS app

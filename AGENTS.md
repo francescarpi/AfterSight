@@ -144,11 +144,11 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - If the selected file disappears, the first visible one gets selected.
 - **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
-  the diff view mode (unified / side by side), the last repository (the focused window's),
+  the diff view mode (unified / side by side), whether the sidebar is reduced, the last repository (the focused window's),
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `n/p` (or `Ctrl+N/P`) file, `j/k` (or
-  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `c` comment on the file, `Shift+C` on the whole change, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
+  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `⌘S` reduce or expand the sidebar, `c` comment on the file, `Shift+C` on the whole change, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
   `Ctrl+N/P` is the real Control key on every platform.
 
 ### Settings (⌘, or the gear button)
@@ -183,6 +183,9 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - The sidebar splits files into **TO REVIEW** and **REVIEWED** sections (each with its own
   folder tree, both collapsible), with an "N of M reviewed" progress bar above. `n/p` follows
   that order, so pending files come first.
+- **Reduced sidebar** (`App::sidebar_open`, `strip` in `sidebar.rs`): a ring with the progress of the
+  scope and a mark per file (badge to review, tick reviewed) in the order `n/p` follow. `⌘P`
+  expands it, because the filter is there.
 - A mark stores the file's **fingerprint**: hash of the file's blob in the base commit
   (`git diff --raw`) plus its current content (size + mtime above 16 MB). If the fingerprint
   changes, the mark is dropped and the file goes back to TO REVIEW with an amber "changed
@@ -193,14 +196,18 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 
 ### Coding agents
 - Flow: the agent asks for a review (`request_review`, or `aftersight wait`) and waits; the
-  user reviews every file, or sends comments; only then is the agent told to suggest a commit.
+  user reviews every file, leaving comments on the way. At 100% the agent gets the comments, all
+  together, and starts another round; without comments, it is told to suggest a commit.
   **Agents have no way to mark files as reviewed**: never add one.
 - **State is in files** in `<git dir>/aftersight/` (listed at the top of `handoff.rs`), so the
   agent's side works with or without the app. It reads the marks but never writes them. The
   fingerprints use the standard library's `DefaultHasher`: the app and the command line must be
   the same binary (they are), or builds with the same Rust version.
-- "Approved" = every file in the All scope reviewed, no unsent drafts, no undelivered comments.
-  Sending comments puts their files back to pending. Comments are removed only after the reply
+- "Approved" = every file in the All scope reviewed, no drafts, no undelivered comments.
+- **There is no button to send comments**: they are drafts until every file is reviewed, and then
+  the window hands them over (`App::hand_over_comments`, after each read of the repository). Only
+  with an agent waiting, so without one they can still be edited, and not while a comment is
+  being written. Their files go back to pending. Comments are removed only after the reply
   has been written, so an agent that dies does not lose them.
 - **Comments** are on lines, on a file or on the whole change (empty path), one per place
   (`Comment::same_place`). Line comments are made in the diff's gutter (`LineComments` in
@@ -208,13 +215,13 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   unchanged lines count as the new side. They keep the text of their lines, which is quoted to
   the agent and used to move them when the file changes (`Lines::follow`, only with the All
   scope's diff: its numbers are the ones the agent sees). A comment whose code is gone has no
-  mark in the diff, only its entry in the bar's "Show" list; it must stay reachable, because
+  mark in the diff, only its entry in the bar's list; it must stay reachable, because
   drafts hold back the approval. A comment on the whole change sends no file back to pending.
-- **The window closes by itself** (the last one quits the app) once the agent has been told
-  "approved", which writes `approved.json`; it does not wait for the commit. Never while a
-  comment is being written. A new request, or opening the repository again, drops the file. The
-  app does it, not the agent, so it cannot be forgotten. The repository is polled in
-  `App::tick`, called from `Shell::logic`, because the window may be hidden by then.
+- **The window closes by itself** (the last one quits the app) once the agent has been told how
+  the review ended, approved or with comments, which writes `finished.json`; it does not wait for
+  the commit. Never while a comment is being written. A new request, or opening the repository
+  again, drops the file. The app does it, not the agent, so it cannot be forgotten. The repository
+  is polled in `App::tick`, called from `Shell::logic`, because the window may be hidden by then.
 - A request not renewed for 60 s is from an agent that is gone; the bar disappears.
 - **The socket is only for "show this repository"**: next to eframe's storage, `app.sock`
   (`app-debug.sock` in debug builds, so `cargo run` and the installed app do not mix), or

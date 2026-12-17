@@ -8,6 +8,12 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- `⌘S` (or the button next to the tabs) reduces the sidebar to a narrow strip with the progress of
+  the review and a mark per file. It stays that way the next time.
+- Comments no longer have to be sent. Leave them while you review: when every file is marked as
+  reviewed, the agent gets them all and the window closes, and it opens again with the changes the
+  agent made.
+
 ## 0.4.0 - 2026-12-17
 
 - Updates are no longer installed as soon as they are downloaded: AfterSight waits until you click

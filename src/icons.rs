@@ -19,6 +19,8 @@ pub enum Icon {
     Check,
     Gear,
     Close,
+    /// A window with a side panel.
+    Sidebar,
 }
 
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -97,6 +99,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
             painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
+        }
+        Icon::Sidebar => {
+            let r = CornerRadius::same((s / 7.0) as u8);
+            painter.rect_stroke(Rect::from_min_max(p(3.0, 4.5), p(21.0, 19.5)), r, stroke, StrokeKind::Middle);
+            painter.line_segment([p(9.5, 4.5), p(9.5, 19.5)], stroke);
         }
         Icon::Comment => {
             // A speech bubble with its tail at the bottom left.

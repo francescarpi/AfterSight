@@ -1,5 +1,6 @@
 //! File list: filter, scope tabs, review progress, the "to review" and "reviewed"
-//! sections (each a folder tree) and the last commit.
+//! sections (each a folder tree) and the last commit. Or, reduced, a narrow strip with the
+//! progress and one mark per file.
 
 use eframe::egui::{
     self, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, TextWrapMode, Ui, pos2,
@@ -8,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::app::App;
-use crate::git::{Kind, Scope, Stats};
+use crate::git::{FileEntry, Kind, Scope, Stats};
 use crate::icons::{self, Icon};
 use crate::theme::{self, *};
 use crate::widgets::{self, SHORTCUT_MOD};
@@ -36,7 +37,14 @@ struct FileRow {
 const TODO_KEY: &str = "§todo";
 const DONE_KEY: &str = "§done";
 
+/// Width of the reduced sidebar.
+const STRIP_W: f32 = 56.0;
+
 pub fn show(app: &mut App, ui: &mut Ui) {
+    if !app.sidebar_open {
+        strip(app, ui);
+        return;
+    }
     egui::Panel::left("sidebar")
         .resizable(true)
         .default_size(320.0)
@@ -89,6 +97,7 @@ fn header(app: &mut App, ui: &mut Ui) {
                         app.set_scope(scope);
                     }
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| toggle_button(app, ui));
             });
             let (done, total) = app.review_progress();
             if total > 0 {
@@ -96,6 +105,122 @@ fn header(app: &mut App, ui: &mut Ui) {
                 review_progress(ui, done, total);
             }
         });
+}
+
+fn toggle_button(app: &mut App, ui: &mut Ui) {
+    let tip = format!("{} the sidebar ({SHORTCUT_MOD}S)", if app.sidebar_open { "Reduce" } else { "Expand" });
+    if widgets::icon_button(ui, Icon::Sidebar, &tip, true).clicked() {
+        app.sidebar_open = !app.sidebar_open;
+    }
+}
+
+/// The reduced sidebar: the progress as a ring, and a mark per file in the usual order.
+fn strip(app: &mut App, ui: &mut Ui) {
+    egui::Panel::left("sidebar-strip")
+        .resizable(false)
+        .exact_size(STRIP_W)
+        .frame(Frame::new().fill(pal().panel))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.vertical_centered(|ui| {
+                ui.add_space(14.0);
+                toggle_button(app, ui);
+                let (done, total) = app.review_progress();
+                if total > 0 {
+                    ui.add_space(14.0);
+                    progress_ring(ui, done, total);
+                }
+                ui.add_space(12.0);
+            });
+            let top = ui.cursor().top();
+            ui.painter().hline(ui.max_rect().x_range(), top, Stroke::new(1.0, pal().border));
+
+            let files: Vec<FileRow> = app.visible_files().into_iter().map(|f| file_row_of(app, f)).collect();
+            let mut clicked = None;
+            // A new selection (`n`, `p`, `r`) is brought into view.
+            let shown = ui.scope_id().with("shown");
+            let moved = ui.data(|d| d.get_temp::<Option<String>>(shown)) != Some(app.selected.clone());
+            ui.data_mut(|d| d.insert_temp(shown, app.selected.clone()));
+            // No room for a scroll bar: it would cover the marks.
+            let area = egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+            area.show(ui, |ui| {
+                ui.add_space(6.0);
+                for (i, file) in files.iter().enumerate() {
+                    if i > 0 && file.reviewed && !files[i - 1].reviewed {
+                        let (gap, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
+                        ui.painter().hline(gap.shrink2(vec2(16.0, 0.0)).x_range(), gap.center().y, Stroke::new(1.0, pal().border));
+                    }
+                    let selected = app.selected.as_ref() == Some(&file.path);
+                    let resp = strip_row(ui, file, selected);
+                    if selected && moved {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.clicked() {
+                        clicked = Some(file.path.clone());
+                    }
+                }
+                ui.add_space(8.0);
+            });
+            if let Some(path) = clicked {
+                app.select(path);
+            }
+        });
+}
+
+/// A ring that fills up, with "3/7" under it.
+fn progress_ring(ui: &mut Ui, done: usize, total: usize) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(STRIP_W, 58.0), Sense::hover());
+    let (center, r) = (pos2(rect.center().x, rect.top() + 18.0), 16.0);
+    let painter = ui.painter();
+    painter.circle_stroke(center, r, Stroke::new(3.5, pal().stat_empty));
+    if done == total {
+        painter.circle_stroke(center, r, Stroke::new(3.5, pal().add));
+        icons::paint(painter, Rect::from_center_size(center, vec2(16.0, 16.0)), Icon::Check, pal().add);
+    } else {
+        if done > 0 {
+            let turn = std::f32::consts::TAU * done as f32 / total as f32;
+            let arc = (0..=48).map(|i| center + r * egui::Vec2::angled(turn * i as f32 / 48.0 - std::f32::consts::FRAC_PI_2));
+            painter.line(arc.collect(), Stroke::new(3.5, pal().add));
+        }
+        let pct = format!("{}%", done * 100 / total);
+        painter.text(center, Align2::CENTER_CENTER, pct, theme::mono(9.0), pal().text);
+    }
+    let count = format!("{done}/{total}");
+    painter.text(rect.center_bottom(), Align2::CENTER_BOTTOM, count, theme::mono(11.0), pal().muted);
+    resp.on_hover_text(format!("{done} of {total} files reviewed"));
+}
+
+/// A file in the reduced sidebar: its badge, or a tick once reviewed.
+fn strip_row(ui: &mut Ui, file: &FileRow, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let inner = rect.shrink2(vec2(8.0, 1.0));
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(inner, CornerRadius::same(7), pal().selected);
+        let bar = Rect::from_min_size(pos2(inner.left(), inner.top() + 6.0), vec2(3.0, inner.height() - 12.0));
+        painter.rect_filled(bar, CornerRadius::same(2), pal().accent);
+    } else if resp.hovered() {
+        painter.rect_filled(inner, CornerRadius::same(7), pal().panel_2);
+    }
+    if file.reviewed {
+        paint_check(painter, rect.center(), true, false);
+    } else {
+        widgets::paint_badge(painter, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), file.kind);
+    }
+    if file.changed {
+        painter.circle_filled(rect.center() + vec2(14.0, 0.0), 3.0, pal().modified);
+    }
+    let state = match (file.reviewed, file.changed) {
+        (true, _) => "Reviewed",
+        (_, true) => "Changed since you reviewed it",
+        _ => "To review",
+    };
+    resp.on_hover_text(format!("{}\n{state}", file.path)).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn tab(ui: &mut Ui, label: &str, count: usize, on: bool) -> egui::Response {
@@ -153,6 +278,18 @@ fn footer(app: &App, ui: &mut Ui) {
         });
 }
 
+fn file_row_of(app: &App, f: &FileEntry) -> FileRow {
+    FileRow {
+        path: f.path.clone(),
+        name: f.file_name().to_string(),
+        kind: f.kind(app.scope),
+        stats: f.stats(app.scope),
+        indent: !f.dir().is_empty(),
+        reviewed: app.reviews.is_reviewed(f),
+        changed: app.reviews.changed_since_review(f),
+    }
+}
+
 fn build_rows(app: &App) -> Vec<TreeRow> {
     let files = app.visible_files();
     let (done, todo): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| app.reviews.is_reviewed(f));
@@ -185,15 +322,7 @@ fn build_rows(app: &App) -> Vec<TreeRow> {
             if !dir.is_empty() && dir_collapsed {
                 continue;
             }
-            rows.push(TreeRow::File(FileRow {
-                path: f.path.clone(),
-                name: f.file_name().to_string(),
-                kind: f.kind(app.scope),
-                stats: f.stats(app.scope),
-                indent: !dir.is_empty(),
-                reviewed,
-                changed: app.reviews.changed_since_review(f),
-            }));
+            rows.push(TreeRow::File(file_row_of(app, f)));
         }
     }
     rows

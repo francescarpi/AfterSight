@@ -1,5 +1,5 @@
-//! What ties the window to a waiting agent: the bar that says so (and sends it the
-//! comments), and the panel to write a comment on a file.
+//! What ties the window to a waiting agent: the bar that says so and lists the
+//! comments for it, and the panel to write one.
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke, Ui, vec2};
 
@@ -27,6 +27,9 @@ impl CommentEditor {
     }
 }
 
+/// When the agent gets the comments.
+const GETS_THEM: &str = "gets your comments when every file is reviewed";
+
 fn comments(n: usize) -> String {
     format!("{n} {}", if n == 1 { "comment" } else { "comments" })
 }
@@ -36,20 +39,22 @@ fn bar_text(app: &App) -> Option<(String, String)> {
     let h = &app.handoff;
     let all_reviewed = app.all_reviewed();
     if let Some(summary) = &h.request {
-        let title = match (all_reviewed, h.drafts.len()) {
-            (true, 0) => "All reviewed, letting the agent know…",
-            (true, _) => "All reviewed: send your comments, or delete them to approve",
-            _ => "An agent is waiting for your review",
+        let title = if h.undelivered > 0 || (all_reviewed && !h.drafts.is_empty()) {
+            "Review complete, giving your comments to the agent…"
+        } else if all_reviewed {
+            "All reviewed, letting the agent know…"
+        } else {
+            "An agent is waiting for your review"
         };
         return Some((title.into(), summary.split_whitespace().collect::<Vec<_>>().join(" ")));
     }
     if h.undelivered > 0 {
         return Some((
-            format!("{} sent", comments(h.undelivered)),
+            format!("{} for the agent", comments(h.undelivered)),
             "No agent is waiting: it gets them when it next asks for a review".into(),
         ));
     }
-    (!h.drafts.is_empty()).then(|| (format!("{} not sent yet", comments(h.drafts.len())), String::new()))
+    (!h.drafts.is_empty()).then(|| ("No agent is waiting".into(), format!("The next one {GETS_THEM}")))
 }
 
 pub fn bar(app: &mut App, ui: &mut Ui) {
@@ -63,11 +68,9 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
                 // Leave room to read who is waiting.
                 let narrow = ui.available_width() < 700.0;
                 if !app.handoff.drafts.is_empty() {
-                    let label = format!("Send {}", comments(app.handoff.drafts.len()));
-                    if widgets::button(ui, None, &label, None, true).clicked() {
-                        app.send_comments();
-                    }
-                    let show = widgets::button(ui, None, "Show", None, false);
+                    let label = comments(app.handoff.drafts.len());
+                    let show = widgets::button(ui, None, &label, None, false)
+                        .on_hover_text(format!("Show them. The agent {GETS_THEM}"));
                     egui::Popup::menu(&show).width(LIST_WIDTH).show(|ui| drafts(app, ui));
                 }
                 let tip = "Comment on the whole change (Shift+C)";
@@ -94,7 +97,7 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
 
 const LIST_WIDTH: f32 = 420.0;
 
-/// The comments not sent yet: where and what. Also the only way to the ones whose lines
+/// The comments so far: where and what. Also the only way to the ones whose lines
 /// are no longer there.
 fn drafts(app: &mut App, ui: &mut Ui) {
     ui.set_width(LIST_WIDTH);
@@ -179,7 +182,7 @@ pub fn editor(app: &mut App, ctx: &egui::Context) {
                 text.request_focus();
             }
             ui.horizontal(|ui| {
-                let hint = "Kept as a draft until you send your comments";
+                let hint = format!("The agent {GETS_THEM}");
                 ui.label(RichText::new(hint).font(theme::ui_font(11.5)).color(p.muted));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close |= widgets::button(ui, None, "Done", Some(&format!("{SHORTCUT_MOD}↵")), false).clicked();

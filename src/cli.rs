@@ -29,7 +29,7 @@ PATH is the repository or any folder in it; for wait and status, the current fol
 default. To open a folder called like a command, write ./wait.
 
 Exit codes of wait and status: 0 all reviewed (or no changes), 1 error, 2 the reviewer
-sent comments, 3 still to review.
+left comments, 3 still to review.
 ";
 
 #[derive(Debug, PartialEq, Eq)]

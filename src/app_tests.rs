@@ -33,7 +33,7 @@ impl Harness {
         let mut fonts = Fonts::new(&ctx);
         fonts.update(&ctx, None, None);
         let updates = Updates::new(&ctx);
-        let mut app = App::new(&ctx, ViewMode::Unified);
+        let mut app = App::new(&ctx, ViewMode::Unified, true);
         app.open(&repo.root());
         let mut h = Harness { ctx, app, shared: Shared { settings, fonts, updates }, _repo: repo };
         h.settle("first diff", |app| app.snapshot.is_some() && app.loaded.is_some());
@@ -122,6 +122,16 @@ impl Harness {
             })
         });
         self.frame();
+    }
+
+    /// Wait for a read of the repository that starts now.
+    fn refreshed(&mut self) {
+        // One may be in progress: the second is sure to start after this call.
+        for _ in 0..2 {
+            let before = Instant::now();
+            self.app.refresh();
+            self.settle("a refresh", |app| app.last_refresh > before);
+        }
     }
 
     fn paths(&self) -> Vec<String> {
@@ -276,24 +286,80 @@ fn commenting_and_approving_for_an_agent() {
     assert!(h.app.comment.is_none());
     assert_eq!(h.app.handoff.drafts[0].text, "not ninetyr");
 
-    // Reviewing everything does not approve while the comment is there.
+    // The agent gets nothing until the last file is reviewed.
+    let (last, rest) = h.paths().split_last().map(|(l, r)| (l.clone(), r.to_vec())).unwrap();
+    for path in rest {
+        h.app.toggle_reviewed(&path);
+    }
+    h.refreshed();
+    let status = review.status().unwrap();
+    assert_eq!((status.outcome(), status.drafts), (Outcome::Pending, 1));
+
+    // Then it gets the comment, whose file goes back to pending, and the window closes.
+    h.app.toggle_reviewed(&last);
+    h.settle("the hand-over", |app| app.handoff.drafts.is_empty());
+    let status = review.wait(None, || false, |_| {}).unwrap();
+    assert_eq!(status.outcome(), Outcome::ChangesRequested);
+    assert_eq!(status.pending, ["two.txt"]);
+    assert!(!h.app.finished, "the agent does not have it yet");
+    review.delivered(&status);
+    h.app.refresh();
+    h.settle("the end", |app| app.finished);
+
+    // The next round, with nothing to say.
+    review.request(None).unwrap();
+    h.refreshed();
+    assert!(!h.app.finished);
+    h.app.toggle_reviewed("two.txt");
+    assert_eq!(review.status().unwrap().outcome(), Outcome::Approved);
+}
+
+#[test]
+fn comments_wait_for_an_agent_and_for_the_one_being_written() {
+    let mut h = Harness::open(sample_repo());
+    let review = Review::of(h._repo.path()).unwrap();
+    h.app.save_comment(Comment { text: "add tests".into(), ..Default::default() });
     for path in h.paths() {
         h.app.toggle_reviewed(&path);
     }
-    assert!(h.app.all_reviewed());
-    h.frame();
-    assert_eq!(review.status().unwrap().outcome(), Outcome::Pending);
+    h.refreshed();
+    assert_eq!(h.app.handoff.drafts.len(), 1, "no agent: it can still be edited");
 
-    // Sending it puts its file back to pending.
-    h.app.send_comments();
-    h.frame();
-    let status = review.status().unwrap();
-    assert_eq!(status.outcome(), Outcome::ChangesRequested);
-    assert_eq!(status.pending, ["two.txt"]);
-    review.delivered(&status);
+    h.app.edit_comment(Comment { path: "one.txt".into(), ..Default::default() });
+    review.request(None).unwrap();
+    h.refreshed();
+    assert_eq!(h.app.handoff.drafts.len(), 1, "one is being written");
 
-    h.app.toggle_reviewed("two.txt");
-    assert_eq!(review.status().unwrap().outcome(), Outcome::Approved);
+    h.app.comment = None;
+    h.refreshed();
+    assert_eq!(review.status().unwrap().outcome(), Outcome::ChangesRequested);
+}
+
+#[test]
+fn reducing_the_sidebar() {
+    let mut h = Harness::open(sample_repo());
+    let paths = h.paths();
+    h.show(&paths[0]);
+    h.press_with(egui::Key::S, egui::Modifiers::COMMAND);
+    assert!(!h.app.sidebar_open);
+    h.app.toggle_reviewed(&paths[0]);
+    h.frame();
+
+    // Its marks select files: below the button and the progress, the first one to review.
+    let first = h.paths()[0].clone();
+    h.app.move_selection(2);
+    assert_ne!(h.app.selected.as_ref(), Some(&first));
+    let y = (150..260).step_by(6).map(|y| y as f32).find(|&y| {
+        h.drag(Pos2::new(28.0, y), Pos2::new(28.0, y));
+        h.app.selected.as_ref() == Some(&first)
+    });
+    assert!(y.is_some(), "a mark to click");
+
+    // The filter needs the whole sidebar.
+    h.press_with(egui::Key::P, egui::Modifiers::COMMAND);
+    assert!(h.app.sidebar_open);
+    h.press_with(egui::Key::S, egui::Modifiers::COMMAND);
+    assert!(!h.app.sidebar_open);
 }
 
 #[test]
@@ -313,7 +379,7 @@ fn closes_once_the_agent_knows_everything_is_reviewed() {
     review.delivered(&status);
     h.app.comment = Some(crate::ui::handoff::CommentEditor::new(Comment::default()));
     h.app.refresh();
-    h.settle("the approval", |app| app.handoff.approved);
+    h.settle("the approval", |app| app.handoff.finished);
     assert!(!h.app.finished, "a comment is being written");
     h.app.comment = None;
     h.app.refresh();

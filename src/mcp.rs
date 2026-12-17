@@ -23,8 +23,8 @@ const MAX_WAIT: u64 = 3600;
 
 const INSTRUCTIONS: &str = "AfterSight is the app where the user reviews uncommitted changes. After changing files in \
 a git repository, and before suggesting a commit, call request_review and then wait_for_review, again and again while \
-it says the review is pending. If the user sent comments, address them and ask for a review again. When everything is \
-reviewed, suggest committing and pushing.";
+it says the review is pending. The user's comments, if any, come all together when the review is complete: address \
+them and call request_review again, which opens the app again. If there are none, suggest committing and pushing.";
 
 fn tools() -> Value {
     let path = json!({
@@ -43,8 +43,8 @@ fn tools() -> Value {
         },
         {
             "name": "wait_for_review",
-            "description": "Wait until the user has reviewed every changed file or sent comments. Returns earlier, \
-                            saying the review is pending, if it takes long: call it again then.",
+            "description": "Wait until the user has reviewed every changed file, and get their comments if they left \
+                            any. Returns earlier, saying the review is pending, if it takes long: call it again then.",
             "inputSchema": { "type": "object", "properties": {
                 "path": path,
                 "timeout_seconds": { "type": "integer", "minimum": 0, "maximum": MAX_WAIT, "description": format!(
@@ -177,7 +177,7 @@ fn call(
             Ok(text)
         }),
         "review_status" => Review::of(&path).and_then(|r| r.status()).map(|s| match s.outcome() {
-            Outcome::ChangesRequested => "The user sent comments: call wait_for_review to get them.".to_owned(),
+            Outcome::ChangesRequested => "The review is complete, with comments: call wait_for_review to get them.".to_owned(),
             _ => s.message(),
         }),
         name => {
