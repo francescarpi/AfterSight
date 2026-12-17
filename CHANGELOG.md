@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-17
+
 - AfterSight updates itself: it looks for a new version when it starts and once a day, and one
   click installs it and opens your repositories again. It can be turned off in the settings,
   and *Check for Updates…* in the AfterSight menu looks right away.
