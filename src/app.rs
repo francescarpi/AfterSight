@@ -15,6 +15,7 @@ use crate::review::Reviews;
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
+use crate::update::Updates;
 use crate::worker::{DiffKey, Event, LoadedDiff, Worker};
 
 /// How often the working tree is re-read.
@@ -56,10 +57,12 @@ pub struct ScrollInfo {
     pub max_x: f32,
 }
 
-/// What all windows share: the settings (the theme and sizes are process-wide) and the fonts.
+/// What all windows share: the settings (the theme and sizes are process-wide), the fonts
+/// and the app's updates.
 pub struct Shared {
     pub settings: Settings,
     pub fonts: Fonts,
+    pub updates: Updates,
 }
 
 /// One window: a repository (or none yet) with its own selection, scroll and background threads.

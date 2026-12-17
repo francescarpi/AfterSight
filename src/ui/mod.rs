@@ -4,6 +4,7 @@ pub mod diff_view;
 pub mod handoff;
 pub mod settings;
 mod sidebar;
+mod update;
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, ViewportCommand,
@@ -25,7 +26,7 @@ pub const TRAFFIC_LIGHTS_LEFT: f32 = 20.0;
 
 pub fn show(app: &mut App, shared: &mut Shared, ui: &mut Ui) {
     top_bar(app, ui);
-    status_bar(app, ui);
+    status_bar(app, shared, ui);
     if app.repo.is_some() {
         sidebar::show(app, ui);
     }
@@ -105,7 +106,7 @@ fn top_bar(app: &mut App, ui: &mut Ui) {
         });
 }
 
-fn status_bar(app: &mut App, ui: &mut Ui) {
+fn status_bar(app: &mut App, shared: &mut Shared, ui: &mut Ui) {
     egui::Panel::bottom("statusbar")
         .exact_size(28.0)
         .frame(Frame::new().fill(pal().panel).inner_margin(Margin::symmetric(16, 0)))
@@ -126,12 +127,13 @@ fn status_bar(app: &mut App, ui: &mut Ui) {
                     let ago = if secs == 0 { "just now".to_string() } else { format!("{secs} s ago") };
                     ui.label(small(format!("Updated {ago}"), pal().muted));
                 }
+                let notice = update::notice(app, &mut shared.updates, ui);
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(small(
-                        "n / p  file · h j k l  scroll · r  reviewed · c  comment · v  view".into(),
-                        pal().muted,
-                    ));
+                    let hint = "n / p  file · h j k l  scroll · r  reviewed · c  comment · v  view";
+                    if !notice || ui.available_width() > 560.0 {
+                        ui.label(small(hint.into(), pal().muted));
+                    }
                     if let Some(l) = &app.loaded {
                         ui.label(small(l.language.clone(), pal().muted));
                     }

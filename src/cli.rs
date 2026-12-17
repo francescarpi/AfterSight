@@ -171,7 +171,7 @@ pub fn open_app(root: &Path) -> Result<(), String> {
 }
 
 /// `…/AfterSight.app` when `exe` is inside a macOS bundle.
-fn bundle_of(exe: &Path) -> Option<&Path> {
+pub fn bundle_of(exe: &Path) -> Option<&Path> {
     let bundle = exe.parent()?.parent()?.parent()?;
     (cfg!(target_os = "macos") && bundle.extension()? == "app").then_some(bundle)
 }

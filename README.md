@@ -39,6 +39,8 @@ command line, so what you see is exactly what `git diff` shows.
 - **Fast**: git and highlighting run on background threads, diffs are cached and the
   neighbouring files are prefetched.
 - **Keyboard driven** (see below).
+- **Updates itself** (macOS app): it tells you when there is a new version, and installs it
+  when you click.
 - **Themes**: AfterSight Dark and Light, Dracula, Nord, Catppuccin (Latte, Frappé,
   Macchiato, Mocha) and Solarized Dark and Light.
 - **Fonts and sizes**: pick any installed font for the interface and any monospaced one for
@@ -128,6 +130,11 @@ scripts/bundle-macos.sh --install  # also copies it to /Applications
 
 The bundle is signed ad hoc, which is fine for your own Mac. The ones to share are made with
 `scripts/release.sh` (see below).
+
+The app looks for new versions on GitHub when it starts and once a day (you can turn that off
+in the settings). It installs one only when you click *Update*, after checking that it is signed
+by AfterSight's developer. Then restart the coding agents you have open, so they use the new
+version too.
 
 When opened from Finder, the app reopens the last repository (or asks for a folder).
 

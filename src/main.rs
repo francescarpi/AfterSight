@@ -20,6 +20,7 @@ mod shell;
 mod testutil;
 mod theme;
 mod ui;
+mod update;
 mod widgets;
 mod worker;
 

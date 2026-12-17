@@ -15,6 +15,7 @@ pub enum MenuAction {
     OpenRecent(PathBuf),
     ClearRecent,
     Settings,
+    CheckUpdates,
 }
 
 /// The menu bar: AfterSight, File (Open, Open Recent, Close Window) and Window.
@@ -27,6 +28,7 @@ pub struct AppMenu {
     recent_ids: Vec<(MenuId, PathBuf)>,
     open: MenuId,
     settings: MenuId,
+    check_updates: MenuId,
     events: mpsc::Receiver<MenuEvent>,
 }
 
@@ -43,6 +45,7 @@ impl AppMenu {
         let cmd = |code| Some(Accelerator::new(Modifiers::META, code));
         let open = MenuItem::new("Open…", true, cmd(Code::KeyO));
         let settings = MenuItem::new("Settings…", true, cmd(Code::Comma));
+        let check_updates = MenuItem::new("Check for Updates…", true, None);
         let clear_recent = MenuItem::new("Clear Menu", true, None);
         let recent = Submenu::new("Open Recent", true);
 
@@ -56,6 +59,7 @@ impl AppMenu {
             true,
             &[
                 &PredefinedMenuItem::about(Some("About AfterSight"), Some(about)),
+                &check_updates,
                 &PredefinedMenuItem::separator(),
                 &settings,
                 &PredefinedMenuItem::separator(),
@@ -101,6 +105,7 @@ impl AppMenu {
             recent_ids: Vec::new(),
             open: open.id().clone(),
             settings: settings.id().clone(),
+            check_updates: check_updates.id().clone(),
             events,
         }
     }
@@ -130,6 +135,8 @@ impl AppMenu {
                 actions.push(MenuAction::Open);
             } else if id == &self.settings {
                 actions.push(MenuAction::Settings);
+            } else if id == &self.check_updates {
+                actions.push(MenuAction::CheckUpdates);
             } else if id == self.clear_recent.id() {
                 actions.push(MenuAction::ClearRecent);
             } else if let Some((_, repo)) = self.recent_ids.iter().find(|(i, _)| i == id) {

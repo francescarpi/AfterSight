@@ -60,9 +60,10 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | `src/theme.rs` | Themes (one `Palette` each, with syntax colors), font sizes and egui style. |
 | `src/settings.rs` | User settings (theme, fonts, sizes) and their persistence. |
 | `src/fonts.rs` | Built-in fonts plus installed ones (listed with `fontdb`), installed in egui. |
+| `src/update.rs` | Updates of the installed app: look for a release, download, check, replace, restart. Has tests. |
 | `src/testutil.rs`, `src/app_tests.rs` | Tests only: temp git repositories, and headless tests of a whole window. |
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
-| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `handoff.rs` (agent bar, comment panel), `settings.rs` (⌘, panel). |
+| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `handoff.rs` (agent bar, comment panel), `update.rs` (update notice), `settings.rs` (⌘, panel). |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
 | `docs/screenshot.png` | README screenshot: a demo repo, taken with `screencapture -o -l <window id>` at 1440×900 pt, running with `HOME` pointed at a scratch folder (path shows as `~/…`, own settings). |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
@@ -125,7 +126,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - egui widget state is keyed by ids derived from each viewport's root `Ui`, so windows do
   not share scroll offsets or panel sizes. A title sent with `ViewportCommand::Title` before
   the window exists is lost: new windows get theirs in the `ViewportBuilder`.
-- **Menu bar (macOS)**: AfterSight (About, Settings… ⌘,, Hide, Quit), File (Open… ⌘O, Open
+- **Menu bar (macOS)**: AfterSight (About, Check for Updates…, Settings… ⌘,, Hide, Quit), File (Open… ⌘O, Open
   Recent with the last 5 repositories and Clear Menu, Close Window ⌘W) and Window (macOS
   lists the open windows there). Made with `muda` (no GTK: macOS only); menu clicks arrive
   through a channel and wake egui up. Menu shortcuts never reach egui, so ⌘O and ⌘, are
@@ -283,6 +284,20 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   built, signed and notarized, and the script asks before publishing. The asset is
   `AfterSight-<version>-macos-arm64.zip`: only for Apple Silicon, for now (0.2.0 also had
   Intel, and its asset has no `-arm64`).
+- **Updates** (`update.rs`): GitHub's latest release is read at start and every 24 h, only by an
+  app running from its bundle (not `cargo run`), and never installed without a click. Made with
+  macOS's own `curl`, `ditto` and `codesign` instead of Sparkle or an HTTP crate.
+  - The check that matters is the signature (`SIGNED_BY_US`: our bundle id and Developer ID
+    team), plus the version it reports. A new certificate from another team would lock
+    installed apps out of updates.
+  - It looks for the asset `AfterSight-<version>-macos-arm64.zip`: do not rename it.
+  - The new app is unpacked next to the old one and swapped with two renames, undone on failure.
+    MCP servers already running keep the old binary until their agent restarts.
+  - To restart, `Shell` saves the open repositories (`reopen_repos`) and closes; a small shell
+    script waits for the process to end and opens the app. It waits for a comment being written.
+  - To try it, debug builds read the release from `AFTERSIGHT_RELEASES` (a `file://` JSON like
+    GitHub's): put the debug binary in a bundle and offer it one made with
+    `bundle-macos.sh --sign` and a higher version.
 - Opened from Finder there is no path argument, so the app reopens the last repository or
   asks for a folder.
 

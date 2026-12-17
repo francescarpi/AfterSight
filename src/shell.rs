@@ -14,6 +14,7 @@ use crate::ipc::{self, Message};
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
+use crate::update::{self, State, Updates};
 
 /// Keys in eframe's storage.
 const VIEW_KEY: &str = "view";
@@ -21,6 +22,10 @@ const VIEW_KEY: &str = "view";
 const LAST_REPO_KEY: &str = "last_repo";
 /// Recently opened repositories, most recent first, one per line.
 const RECENT_KEY: &str = "recent_repos";
+/// Only written when closing to finish an update: the version before it, and the open
+/// repositories (one per line), which the new version opens again.
+const UPDATED_FROM_KEY: &str = "updated_from";
+const REOPEN_KEY: &str = "reopen_repos";
 /// Entries in File → Open Recent.
 const MAX_RECENT: usize = 5;
 /// How far a new window is moved from the one it was opened from.
@@ -38,6 +43,10 @@ pub fn viewport_builder() -> ViewportBuilder {
         viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     }
     viewport
+}
+
+fn lines(text: &str) -> Vec<PathBuf> {
+    text.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()
 }
 
 /// A window is named after its repository.
@@ -66,6 +75,8 @@ pub struct Shell {
     next_id: u64,
     /// What other launches and agents ask for.
     inbox: mpsc::Receiver<Message>,
+    /// Closing to finish an update.
+    restarting: bool,
     #[cfg(target_os = "macos")]
     menu: crate::macos::AppMenu,
 }
@@ -77,13 +88,16 @@ impl Shell {
         let view = get(VIEW_KEY).and_then(|v| ViewMode::from_key(&v)).unwrap_or(ViewMode::Unified);
         let last_repo = get(LAST_REPO_KEY).map(PathBuf::from);
         let mut recent: Vec<PathBuf> =
-            get(RECENT_KEY).map(|s| s.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
+            get(RECENT_KEY).map(|s| lines(&s)).unwrap_or_default();
         if recent.is_empty() {
             recent.extend(last_repo.clone());
         }
 
         let mut main = App::new(ctx, view);
         // No path argument: reopen the last repository if it still exists, else ask.
+        let mut reopen: Vec<PathBuf> = get(REOPEN_KEY).map(|s| lines(&s)).unwrap_or_default();
+        reopen.retain(|p| p.is_dir());
+        let last_repo = if reopen.is_empty() { last_repo } else { Some(reopen.remove(0)) };
         match (initial_path, last_repo.filter(|p| p.is_dir())) {
             (Some(path), _) => main.open(&path),
             (None, Some(last)) => {
@@ -106,17 +120,24 @@ impl Shell {
 
         let mut shell = Shell {
             windows: vec![Window { id: ViewportId::ROOT, app: main, builder: viewport_builder(), title: String::new() }],
-            shared: Shared { settings: Settings::load(cc.storage), fonts: Fonts::new(ctx) },
+            shared: Shared { settings: Settings::load(cc.storage), fonts: Fonts::new(ctx), updates: Updates::new(ctx) },
             applied: None,
             recent,
             recent_changed: true,
             focused: ViewportId::ROOT,
             next_id: 1,
             inbox,
+            restarting: false,
             #[cfg(target_os = "macos")]
             menu: crate::macos::AppMenu::install(ctx),
         };
         shell.sync_settings(ctx);
+        for path in reopen {
+            shell.open_path(ctx, &path, 0);
+        }
+        if get(UPDATED_FROM_KEY).is_some_and(|v| !v.is_empty() && v != update::CURRENT) {
+            shell.shared.updates.state = State::Updated;
+        }
         shell
     }
 
@@ -209,6 +230,11 @@ impl Shell {
                     self.recent_changed = true;
                 }
                 MenuAction::Settings => self.windows[target].app.settings_open = true,
+                MenuAction::CheckUpdates => {
+                    // The answer shows there.
+                    self.windows[target].app.settings_open = true;
+                    self.shared.updates.check(true);
+                }
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -258,6 +284,18 @@ impl Shell {
         }
     }
 
+    /// Once an update is in place, close everything and open the new version, unless a
+    /// comment is being written: then, when it is done.
+    fn restart_if_updated(&mut self, ctx: &egui::Context) {
+        let installed = matches!(self.shared.updates.state, State::Installed(_));
+        if installed && !self.restarting && self.windows.iter().all(|w| w.app.comment.is_none()) {
+            self.restarting = true;
+            self.shared.updates.reopen_after_exit();
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+        }
+    }
+
     /// Closing the main window while others are open would quit eframe, so it takes over the
     /// next window instead (its repository, place and size), which then goes away.
     fn close_main_window(&mut self, ctx: &egui::Context) {
@@ -287,6 +325,14 @@ impl eframe::App for Shell {
         }
         let recent: Vec<String> = self.recent.iter().map(|r| r.to_string_lossy().into_owned()).collect();
         storage.set_string(RECENT_KEY, recent.join("\n"));
+        let (from, reopen) = if self.restarting {
+            let open = self.windows.iter().filter_map(|w| w.app.repo.as_ref());
+            (update::CURRENT, open.map(|r| r.to_string_lossy()).collect::<Vec<_>>().join("\n"))
+        } else {
+            ("", String::new())
+        };
+        storage.set_string(UPDATED_FROM_KEY, from.to_owned());
+        storage.set_string(REOPEN_KEY, reopen);
         self.shared.settings.save(storage);
     }
 
@@ -297,6 +343,8 @@ impl eframe::App for Shell {
             w.app.tick(ctx);
         }
         self.close_finished(ctx);
+        self.shared.updates.tick(self.shared.settings.check_updates);
+        self.restart_if_updated(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -334,7 +382,7 @@ impl eframe::App for Shell {
         if closed.contains(&self.focused) {
             self.focused = ViewportId::ROOT;
         }
-        if main_close && self.windows.len() > 1 {
+        if main_close && self.windows.len() > 1 && !self.restarting {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
             self.close_main_window(&ctx);
         }

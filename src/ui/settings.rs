@@ -54,7 +54,7 @@ pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
             close |= header(ui);
             separator(ui);
             // Header and footer stay put; the body scrolls if the window is short.
-            let max_h = (ctx.content_rect().height() - 190.0).max(200.0);
+            let max_h = (ctx.content_rect().height() - 240.0).max(200.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: 18, bottom: 18 }).show(ui, |ui| {
                     theme_section(ui, &mut shared.settings);
@@ -64,6 +64,8 @@ pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
                     preview(ui);
                 });
             });
+            separator(ui);
+            super::update::settings_row(ui, &mut shared.settings, &mut shared.updates, PAD);
             separator(ui);
             close |= footer(ui, &mut shared.settings);
         });

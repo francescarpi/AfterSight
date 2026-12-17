@@ -13,6 +13,7 @@ use crate::handoff::{Comment, Outcome, Review};
 use crate::settings::Settings;
 use crate::testutil::{TempRepo, numbered, numbered_with};
 use crate::theme;
+use crate::update::Updates;
 
 struct Harness {
     ctx: egui::Context,
@@ -31,9 +32,10 @@ impl Harness {
         theme::apply(&ctx);
         let mut fonts = Fonts::new(&ctx);
         fonts.update(&ctx, None, None);
+        let updates = Updates::new(&ctx);
         let mut app = App::new(&ctx, ViewMode::Unified);
         app.open(&repo.root());
-        let mut h = Harness { ctx, app, shared: Shared { settings, fonts }, _repo: repo };
+        let mut h = Harness { ctx, app, shared: Shared { settings, fonts, updates }, _repo: repo };
         h.settle("first diff", |app| app.snapshot.is_some() && app.loaded.is_some());
         h
     }

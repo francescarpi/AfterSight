@@ -8,6 +8,9 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- AfterSight updates itself: it looks for a new version when it starts and once a day, and one
+  click installs it and opens your repositories again. It can be turned off in the settings,
+  and *Check for Updates…* in the AfterSight menu looks right away.
 - The app is now only for Macs with Apple Silicon, and the download is smaller.
 
 ## 0.2.0 - 2026-12-17
