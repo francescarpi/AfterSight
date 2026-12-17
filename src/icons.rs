@@ -15,6 +15,7 @@ pub enum Icon {
     /// Up and down chevrons: "expand all".
     Expand,
     Copy,
+    Comment,
     Check,
     Gear,
     Close,
@@ -96,6 +97,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
             painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
+        }
+        Icon::Comment => {
+            // A speech bubble with its tail at the bottom left.
+            painter.add(eframe::egui::Shape::closed_line(
+                vec![p(4.0, 5.0), p(20.0, 5.0), p(20.0, 16.0), p(11.0, 16.0), p(7.0, 20.0), p(7.0, 16.0), p(4.0, 16.0)],
+                stroke,
+            ));
         }
         Icon::Copy => {
             let r = CornerRadius::same((s / 8.0) as u8);

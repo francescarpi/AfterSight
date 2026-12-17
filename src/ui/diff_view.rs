@@ -171,6 +171,16 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                 if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
                     ui.ctx().copy_text(file.path.clone());
                 }
+                let draft = app.handoff.draft(&file.path).map(str::to_owned);
+                let tip = draft.as_deref().unwrap_or("Request changes in this file (c)");
+                let comment = widgets::icon_button(ui, Icon::Comment, tip, true);
+                if draft.is_some() {
+                    // There is a comment on this file.
+                    ui.painter().circle_filled(comment.rect.right_top() + vec2(-3.0, 3.0), 4.0, pal().accent);
+                }
+                if comment.clicked() {
+                    app.edit_comment();
+                }
                 ui.add_space(16.0);
 
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

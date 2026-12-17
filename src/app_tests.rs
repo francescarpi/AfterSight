@@ -9,6 +9,7 @@ use crate::app::{App, Shared, ViewMode};
 use crate::diff::{Expand, Row};
 use crate::fonts::Fonts;
 use crate::git::Scope;
+use crate::handoff::{Outcome, Review};
 use crate::settings::Settings;
 use crate::testutil::{TempRepo, numbered, numbered_with};
 use crate::theme;
@@ -49,13 +50,29 @@ impl Harness {
 
     /// One frame in which `key` is pressed (no modifiers).
     fn press(&mut self, key: egui::Key) {
+        self.press_with(key, egui::Modifiers::NONE);
+    }
+
+    /// One frame in which `text` is typed.
+    fn type_text(&mut self, text: &str) {
         let mut input = Self::input();
+        input.events.push(egui::Event::Text(text.to_owned()));
+        let (app, shared) = (&mut self.app, &mut self.shared);
+        self.ctx.run_ui(input, |ui| app.frame(ui, shared)).drop_without_applying_deltas();
+    }
+
+    fn press_with(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        let mut input = Self::input();
+        if let (true, Some(c)) = (modifiers.is_none(), key.name().chars().next().filter(|_| key.name().len() == 1)) {
+            // Like a real keyboard: the key and the text it types.
+            input.events.push(egui::Event::Text(c.to_lowercase().to_string()));
+        }
         input.events.push(egui::Event::Key {
             key,
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         });
         let (app, shared) = (&mut self.app, &mut self.shared);
         self.ctx.run_ui(input, |ui| app.frame(ui, shared)).drop_without_applying_deltas();
@@ -216,4 +233,43 @@ fn n_and_p_move_between_files() {
     assert_eq!(h.app.selected.as_deref(), Some(paths[2].as_str()));
     h.press(egui::Key::P);
     assert_eq!(h.app.selected.as_deref(), Some(paths[1].as_str()));
+}
+
+#[test]
+fn commenting_and_approving_for_an_agent() {
+    let mut h = Harness::open(sample_repo());
+    let review = Review::of(h._repo.path()).unwrap();
+    review.request(Some("Did things")).unwrap();
+    h.app.refresh();
+    h.settle("the request", |app| app.handoff.request.as_deref() == Some("Did things"));
+
+    // `c` opens the panel without typing a "c" in it; plain keys are text while it is open.
+    h.show("two.txt");
+    h.press(egui::Key::C);
+    h.frame();
+    h.frame();
+    h.type_text("not ninety");
+    h.press(egui::Key::R);
+    h.press_with(egui::Key::Enter, egui::Modifiers::COMMAND);
+    assert!(h.app.comment.is_none());
+    assert_eq!(h.app.handoff.draft("two.txt"), Some("not ninetyr"));
+
+    // Reviewing everything does not approve while the comment is there.
+    for path in h.paths() {
+        h.app.toggle_reviewed(&path);
+    }
+    assert!(h.app.all_reviewed());
+    h.frame();
+    assert_eq!(review.status().unwrap().outcome(), Outcome::Pending);
+
+    // Sending it puts its file back to pending.
+    h.app.send_comments();
+    h.frame();
+    let status = review.status().unwrap();
+    assert_eq!(status.outcome(), Outcome::ChangesRequested);
+    assert_eq!(status.pending, ["two.txt"]);
+    review.delivered(&status);
+
+    h.app.toggle_reviewed("two.txt");
+    assert_eq!(review.status().unwrap().outcome(), Outcome::Approved);
 }

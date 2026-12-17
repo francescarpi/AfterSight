@@ -14,6 +14,7 @@ Spanish.
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: reopens the last repository, or asks for one
+cargo run -- --help          # the commands without a window (wait, status, mcp)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install)
@@ -40,7 +41,12 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 
 | File | What it does |
 |---|---|
-| `src/main.rs` | Startup: arguments, eframe. |
+| `src/main.rs` | Startup: runs a command, hands over to the running app, or starts eframe. |
+| `src/cli.rs` | Command line: arguments, `wait`, `status`, starting the app for an agent. |
+| `src/handoff.rs` | The conversation with a waiting agent: request, comments, outcome, the wait loop. Has tests. |
+| `src/ipc.rs` | Local socket to the running app ("show this repository"). Has tests. |
+| `src/mcp.rs` | MCP server over stdio (`aftersight mcp`). Has tests. |
+| `src/agents.rs` | `aftersight mcp install`: adds that server to the installed agents. Has tests. |
 | `src/shell.rs` | The windows (one per repository), what they share (settings, fonts), recent repositories, persistence. |
 | `src/app.rs` | One window's state and non-drawing logic: selection, scope, diff cache, folds, shortcuts. |
 | `src/macos.rs` | macOS only: native menu bar (`muda`) and the traffic lights of every window. |
@@ -54,7 +60,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `src/fonts.rs` | Built-in fonts plus installed ones (listed with `fontdb`), installed in egui. |
 | `src/testutil.rs`, `src/app_tests.rs` | Tests only: temp git repositories, and headless tests of a whole window. |
 | `src/widgets.rs`, `src/icons.rs` | Buttons, segmented control, status badges, +/− bars, hand-drawn icons. |
-| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `settings.rs` (⌘, panel). |
+| `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `handoff.rs` (agent bar, comment panel), `settings.rs` (⌘, panel). |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
 | `docs/screenshot.png` | README screenshot: a demo repo, taken with `screencapture -o -l <window id>` at 1440×900 pt, running with `HOME` pointed at a scratch folder (path shows as `~/…`, own settings). |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
@@ -137,7 +143,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `n/p` (or `Ctrl+N/P`) file, `j/k` (or
-  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
+  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `c` comment, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
   `Ctrl+N/P` is the real Control key on every platform.
 
 ### Settings (⌘, or the gear button)
@@ -178,6 +184,32 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - Marks are per file, not per scope, and are saved in `<git dir>/aftersight/reviewed`
   (inside `.git`, so the working tree stays clean). The "changed since review" flag is kept in
   memory only.
+
+### Coding agents
+- Flow: the agent asks for a review (`request_review`, or `aftersight wait`) and waits; the
+  user reviews every file, or sends comments; only then is the agent told to suggest a commit.
+  **Agents have no way to mark files as reviewed**: never add one.
+- **State is in files** in `<git dir>/aftersight/` (listed at the top of `handoff.rs`), so the
+  agent's side works with or without the app. It reads the marks but never writes them. The
+  fingerprints use the standard library's `DefaultHasher`: the app and the command line must be
+  the same binary (they are), or builds with the same Rust version.
+- "Approved" = every file in the All scope reviewed, no unsent drafts, no undelivered comments.
+  Sending comments puts their files back to pending. Comments are removed only after the reply
+  has been written, so an agent that dies does not lose them.
+- A request not renewed for 60 s is from an agent that is gone; the bar disappears.
+- **The socket is only for "show this repository"**: next to eframe's storage, `app.sock`
+  (`app-debug.sock` in debug builds, so `cargo run` and the installed app do not mix), or
+  `AFTERSIGHT_SOCKET`. One process for everything: a second launch hands over its path and
+  exits. The user's launches take the focus; an agent's only ask for attention when a window
+  already shows the repository. Messages are handled in `Shell::logic`, which eframe also calls
+  while the window is hidden (`ui` is not). Unix only: elsewhere each launch is its own process.
+- **MCP**: JSON-RPC by hand (no async runtime). Calls run on their own threads so waits can be
+  cancelled; `wait_for_review` returns "still pending, call again" after 50 s by default,
+  because clients drop long calls (Codex: 60 s).
+- **`mcp install`** uses each agent's own command when it has one that asks nothing, and edits
+  its JSON otherwise (Copilot, Cursor), leaving alone files that are not plain JSON. It registers
+  the path of the binary that runs it. `opencode mcp add` writes the v2 format (`mcp.servers`);
+  opencode 2.5 still loads v1 entries next to it. Try it with `HOME` on a scratch folder.
 
 ### Visual design
 - Reference: `design/ui-proposal-v1.png`. Default theme: dark, violet accent `#a78bfa`,

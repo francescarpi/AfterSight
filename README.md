@@ -31,6 +31,8 @@ command line, so what you see is exactly what `git diff` shows.
 - **Reviewed marks**: mark a file as reviewed and it moves to its own section with a progress
   bar. If the file changes again, the mark is dropped and the file is flagged as *changed
   since review*. Marks are stored inside `.git`, so your working tree stays clean.
+- **Works with coding agents**: an agent asks for a review, waits until you have reviewed
+  every file or sent it comments, and only then suggests committing (see below).
 - **One window per repository**: open as many as you like (File → Open…, ⌘O), with
   File → Open Recent for the last 5. The last repository opens again on the next start.
 - **Auto-refresh** every 2 seconds, in the background; the scroll position is kept.
@@ -64,6 +66,7 @@ cargo run --release                    # no path: reopens the last repository, o
 | `j` / `k` (or `↓` / `↑`) | Scroll the diff down / up |
 | `h` / `l` (or `←` / `→`) | Scroll the diff left / right |
 | `r` | Mark the file as reviewed (and jump to the next one to review) |
+| `c` | Comment on the file, to request changes from a coding agent |
 | `v` | Toggle unified / side-by-side view |
 | `⌘P` | Filter files (`Esc` leaves the filter) |
 | `⌘R` | Refresh |
@@ -72,6 +75,43 @@ cargo run --release                    # no path: reopens the last repository, o
 | `⌘,` | Settings |
 
 On Windows and Linux, `⌘` is `Ctrl`.
+
+## Reviewing what a coding agent did
+
+Add AfterSight's MCP server to the agents you have installed (Claude Code, opencode, Codex
+CLI, Gemini CLI, GitHub Copilot CLI, Cursor). It asks which ones:
+
+```sh
+/Applications/AfterSight.app/Contents/MacOS/aftersight mcp install
+```
+
+Or name them: `aftersight mcp install claude opencode` (`all` for every one found). Run it
+from the app you will keep using, since the agents are given its path, and restart them.
+
+From then on, when an agent finishes its changes:
+
+1. It opens the repository in AfterSight (in the app already running, if there is one) and
+   waits. A bar in the window says so, with a summary of what it did.
+2. You review. `r` marks a file as reviewed; `c` writes a comment on it, and **Send comments**
+   gives them to the agent, which makes the changes and asks again. Files it touches go back
+   to *to review*.
+3. When everything is reviewed, the agent is told, and suggests committing and pushing.
+
+Agents cannot mark files as reviewed: only you can. To make sure an agent always asks, add
+something like this to your `AGENTS.md` or `CLAUDE.md`:
+
+> After changing files, call AfterSight's `request_review` and then `wait_for_review` until
+> the review is complete. Do not suggest a commit before that.
+
+Agents without MCP, and scripts, can use the command line:
+
+```sh
+aftersight wait -m "What I changed"   # opens the repository, waits, prints the result
+aftersight status                     # how the review is going, without waiting
+```
+
+Both exit with 0 when everything is reviewed, 2 if you sent comments and 3 if files are still
+to review, so `aftersight status` also works as a check before a commit.
 
 ## macOS app
 

@@ -147,6 +147,8 @@ fn git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
         .arg("-C")
         .arg(root)
         .args(args)
+        // We only read, and poll: never get in the way of the user's or an agent's git.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("could not run git: {e}"))

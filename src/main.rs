@@ -1,13 +1,18 @@
+mod agents;
 mod app;
 #[cfg(test)]
 mod app_tests;
+mod cli;
 mod diff;
 mod fonts;
 mod git;
+mod handoff;
 mod highlight;
 mod icons;
+mod ipc;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mcp;
 mod review;
 mod settings;
 mod shell;
@@ -18,14 +23,31 @@ mod ui;
 mod widgets;
 mod worker;
 
-use std::path::PathBuf;
+use std::process::ExitCode;
 
-fn main() -> eframe::Result {
-    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+fn main() -> ExitCode {
+    let initial_path = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(cli::Cmd::Window(path)) => path.map(|p| std::path::absolute(&p).unwrap_or(p)),
+        Ok(cmd) => return cli::run(cmd),
+        Err(e) => return cli::fail(&format!("{e} (see --help)")),
+    };
 
-    eframe::run_native(
+    // Only one app: if it is already running, it shows the repository.
+    let message = match &initial_path {
+        Some(path) => ipc::Message::Open { path: path.clone(), quiet: false },
+        None => ipc::Message::Activate,
+    };
+    if ipc::send(&message) {
+        return ExitCode::SUCCESS;
+    }
+
+    let result = eframe::run_native(
         "aftersight",
         eframe::NativeOptions { viewport: shell::viewport_builder(), ..Default::default() },
         Box::new(move |cc| Ok(Box::new(shell::Shell::new(cc, initial_path)))),
-    )
+    );
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => cli::fail(&e.to_string()),
+    }
 }

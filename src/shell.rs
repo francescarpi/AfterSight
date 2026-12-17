@@ -3,12 +3,14 @@
 //! (settings, fonts), the recent repositories and, on macOS, the menu bar.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId};
 
 use crate::app::{App, Shared, ViewMode};
 use crate::fonts::Fonts;
 use crate::git;
+use crate::ipc::{self, Message};
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
@@ -62,6 +64,8 @@ pub struct Shell {
     recent_changed: bool,
     focused: ViewportId,
     next_id: u64,
+    /// What other launches and agents ask for.
+    inbox: mpsc::Receiver<Message>,
     #[cfg(target_os = "macos")]
     menu: crate::macos::AppMenu,
 }
@@ -93,6 +97,13 @@ impl Shell {
             (None, None) => main.pick_on_start = true,
         }
 
+        let (tx, inbox) = mpsc::channel();
+        let wake = ctx.clone();
+        ipc::listen(move |message| {
+            let _ = tx.send(message);
+            wake.request_repaint();
+        });
+
         let mut shell = Shell {
             windows: vec![Window { id: ViewportId::ROOT, app: main, builder: viewport_builder(), title: String::new() }],
             shared: Shared { settings: Settings::load(cc.storage), fonts: Fonts::new(ctx) },
@@ -101,6 +112,7 @@ impl Shell {
             recent_changed: true,
             focused: ViewportId::ROOT,
             next_id: 1,
+            inbox,
             #[cfg(target_os = "macos")]
             menu: crate::macos::AppMenu::install(ctx),
         };
@@ -150,6 +162,30 @@ impl Shell {
         self.next_id += 1;
         self.windows.push(Window { id, app, builder, title });
         self.focused = id;
+    }
+
+    /// Requests from other launches and from agents.
+    fn handle_messages(&mut self, ctx: &egui::Context) {
+        while let Ok(message) = self.inbox.try_recv() {
+            let target = self.focused_index();
+            match message {
+                Message::Activate => ctx.send_viewport_cmd_to(self.windows[target].id, ViewportCommand::Focus),
+                Message::Open { path, quiet } => {
+                    let root = git::repo_root(&path).ok();
+                    let shown = self.windows.iter_mut().find(|w| root.is_some() && w.app.repo == root);
+                    if let Some(w) = shown.filter(|_| quiet) {
+                        // The user may be in the middle of something else: no stealing focus.
+                        let attention = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational);
+                        ctx.send_viewport_cmd_to(w.id, attention);
+                        w.app.refresh();
+                    } else {
+                        self.open_path(ctx, &path, target);
+                        // A hidden main window draws nothing, not even the new window.
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+                    }
+                }
+            }
+        }
     }
 
     fn add_recent(&mut self, repo: PathBuf) {
@@ -232,6 +268,11 @@ impl eframe::App for Shell {
         let recent: Vec<String> = self.recent.iter().map(|r| r.to_string_lossy().into_owned()).collect();
         storage.set_string(RECENT_KEY, recent.join("\n"));
         self.shared.settings.save(storage);
+    }
+
+    /// Runs before every `ui`, and also while the window is hidden, when `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_messages(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

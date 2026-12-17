@@ -89,7 +89,7 @@ impl Reviews {
 }
 
 /// Folder inside `.git` where the app keeps its data.
-const DIR: &str = "aftersight";
+pub const DIR: &str = "aftersight";
 
 /// The app used to be called "what-ia-did": move its folder to the new name.
 fn migrate_old_dir(git_dir: &std::path::Path) {

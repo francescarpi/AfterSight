@@ -10,6 +10,7 @@ use eframe::egui;
 use crate::diff::{self, Expand, Fold, Layout};
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
 use crate::fonts::Fonts;
+use crate::handoff::Handoff;
 use crate::review::Reviews;
 use crate::settings::Settings;
 use crate::theme;
@@ -78,6 +79,10 @@ pub struct App {
     status_in_flight: bool,
     pub collapsed_dirs: std::collections::HashSet<String>,
     pub reviews: Reviews,
+    /// The agent waiting for this review, if any, and the comments for it.
+    pub handoff: Handoff,
+    /// The comment being written (its panel is open).
+    pub comment: Option<ui::handoff::CommentEditor>,
 
     pub scroll: ScrollInfo,
     /// Scroll to this offset on the next frame.
@@ -125,6 +130,8 @@ impl App {
             status_in_flight: false,
             collapsed_dirs: Default::default(),
             reviews: Reviews::default(),
+            handoff: Handoff::default(),
+            comment: None,
             scroll: ScrollInfo::default(),
             pending_scroll: None,
             pending_hscroll: None,
@@ -158,7 +165,10 @@ impl App {
         self.status_in_flight = false;
         match git::repo_root(path) {
             Ok(root) => {
-                self.reviews = Reviews::load(git::git_dir(&root).ok());
+                let git_dir = git::git_dir(&root).ok();
+                self.reviews = Reviews::load(git_dir.clone());
+                self.handoff = Handoff::load(git_dir);
+                self.comment = None;
                 self.opened.push(root.clone());
                 self.repo = Some(root);
                 self.error = None;
@@ -229,6 +239,7 @@ impl App {
                     match result {
                         Ok(snap) => {
                             self.reviews.sync(&snap.files);
+                            self.handoff.poll();
                             if self.snapshot.as_ref() != Some(&snap) {
                                 self.snapshot = Some(snap);
                             }
@@ -335,6 +346,39 @@ impl App {
         self.reviews.set(&file, reviewed);
         if let Some(next) = next {
             self.select(next);
+        }
+    }
+
+    /// Every changed file (in any scope) is reviewed.
+    pub fn all_reviewed(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| !s.files.is_empty() && s.files.iter().all(|f| self.reviews.is_reviewed(f)))
+    }
+
+    /// Open the panel to comment on the selected file.
+    pub fn edit_comment(&mut self) {
+        if let Some(path) = self.selected_file().map(|f| f.path.clone()) {
+            let text = self.handoff.draft(&path).unwrap_or_default().to_owned();
+            self.comment = Some(ui::handoff::CommentEditor::new(path, text));
+        }
+    }
+
+    pub fn save_comment(&mut self, path: &str, text: &str) {
+        if let Err(e) = self.handoff.set_draft(path, text) {
+            self.error = Some(e);
+        }
+    }
+
+    /// Send the comments to the agent. Their files go back to pending: they count as
+    /// reviewed again once the user has seen what the agent did about them.
+    pub fn send_comments(&mut self) {
+        let files = self.snapshot.iter().flat_map(|s| &s.files);
+        for f in files.filter(|f| self.handoff.draft(&f.path).is_some()) {
+            if self.reviews.is_reviewed(f) {
+                self.reviews.set(f, false);
+            }
+        }
+        if let Err(e) = self.handoff.send() {
+            self.error = Some(e);
         }
     }
 
@@ -516,8 +560,8 @@ impl App {
             if i.consume_key(Modifiers::COMMAND, Key::Comma) {
                 actions.push("settings");
             }
-            if self.settings_open {
-                return; // the settings panel takes the keyboard
+            if self.settings_open || self.comment.is_some() {
+                return; // the open panel takes the keyboard
             }
             if typing {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -544,6 +588,7 @@ impl App {
                 (Key::ArrowLeft, "scroll-left"),
                 (Key::V, "toggle-view"),
                 (Key::R, "toggle-reviewed"),
+                (Key::C, "comment"),
             ] {
                 if i.consume_key(Modifiers::NONE, key) {
                     actions.push(action);
@@ -568,6 +613,7 @@ impl App {
                         self.toggle_reviewed(&path);
                     }
                 }
+                "comment" => self.edit_comment(),
                 "toggle-view" => {
                     self.view = match self.view {
                         ViewMode::Unified => ViewMode::Split,

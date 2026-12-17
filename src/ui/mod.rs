@@ -1,6 +1,7 @@
 //! Drawing: top bar, status bar, and the layout that holds sidebar and diff.
 
 mod diff_view;
+pub mod handoff;
 pub mod settings;
 mod sidebar;
 
@@ -30,7 +31,11 @@ pub fn show(app: &mut App, shared: &mut Shared, ui: &mut Ui) {
     }
     egui::CentralPanel::no_frame()
         .frame(Frame::new().fill(pal().bg))
-        .show(ui, |ui| diff_view::show(app, ui));
+        .show(ui, |ui| {
+            handoff::bar(app, ui);
+            diff_view::show(app, ui);
+        });
+    handoff::editor(app, ui.ctx());
     if app.settings_open {
         settings::show(app, shared, ui.ctx());
     }
@@ -124,7 +129,7 @@ fn status_bar(app: &mut App, ui: &mut Ui) {
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(small(
-                        "n / p  file · h j k l  scroll · r  reviewed · v  view".into(),
+                        "n / p  file · h j k l  scroll · r  reviewed · c  comment · v  view".into(),
                         pal().muted,
                     ));
                     if let Some(l) = &app.loaded {
