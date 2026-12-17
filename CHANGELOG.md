@@ -8,6 +8,9 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- Updates are no longer installed as soon as they are downloaded: AfterSight waits until you click
+  *Close and install*.
+
 ## 0.3.1 - 2026-12-17
 
 - The themes in the settings are in a box that scrolls, so the fonts below are always in view.

@@ -291,13 +291,16 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   `AfterSight-<version>-macos-arm64.zip`: only for Apple Silicon, for now (0.2.0 also had
   Intel, and its asset has no `-arm64`).
 - **Updates** (`update.rs`): GitHub's latest release is read at start and every 24 h, only by an
-  app running from its bundle (not `cargo run`), and never installed without a click. Made with
+  app running from its bundle (not `cargo run`), and never installed without a click. Two
+  clicks: one downloads and checks it, the other ("Close and install") installs it and
+  restarts. Made with
   macOS's own `curl`, `ditto` and `codesign` instead of Sparkle or an HTTP crate.
   - The check that matters is the signature (`SIGNED_BY_US`: our bundle id and Developer ID
     team), plus the version it reports. A new certificate from another team would lock
     installed apps out of updates.
   - It looks for the asset `AfterSight-<version>-macos-arm64.zip`: do not rename it.
-  - The new app is unpacked next to the old one and swapped with two renames, undone on failure.
+  - The new app is unpacked next to the old one (`.AfterSight-update`, removed when the app closes
+    or starts), checked again and swapped with two renames, undone on failure.
     MCP servers already running keep the old binary until their agent restarts.
   - To restart, `Shell` saves the open repositories (`reopen_repos`) and closes; a small shell
     script waits for the process to end and opens the app. It waits for a comment being written.

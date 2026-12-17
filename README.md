@@ -133,9 +133,9 @@ The bundle is signed ad hoc, which is fine for your own Mac. The ones to share a
 `scripts/release.sh` (see below).
 
 The app looks for new versions on GitHub when it starts and once a day (you can turn that off
-in the settings). It installs one only when you click *Update*, after checking that it is signed
-by AfterSight's developer. Then restart the coding agents you have open, so they use the new
-version too.
+in the settings). It downloads one only when you click *Update*, and installs it when you click
+*Close and install*, after checking that it is signed by AfterSight's developer. Then restart
+the coding agents you have open, so they use the new version too.
 
 When opened from Finder, the app reopens the last repository (or asks for a folder).
 

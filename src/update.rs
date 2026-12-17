@@ -1,7 +1,8 @@
 //! Keeps the installed app up to date from its GitHub releases (macOS only, for now).
 //!
-//! It looks for a newer release, and only when the user asks, downloads it, checks that it
-//! is signed by us, puts it in place of the running app and restarts. The tools are the ones
+//! It looks for a newer release and, only when the user asks, downloads it and checks that it
+//! is signed by us. Then it waits until the user asks again to put it in place of the running
+//! app and restart. The tools are the ones
 //! that come with macOS: `curl`, `ditto` and `codesign`.
 
 use std::path::{Path, PathBuf};
@@ -39,6 +40,9 @@ pub enum State {
     UpToDate,
     Available(Release),
     Downloading(Release),
+    /// Downloaded and checked: installed when the user says so.
+    Ready(Release),
+    Installing(Release),
     /// In place: the app has to restart.
     Installed(Release),
     /// What went wrong, and the release that could not be installed, if it got that far.
@@ -60,6 +64,10 @@ pub struct Updates {
 impl Updates {
     pub fn new(ctx: &egui::Context) -> Self {
         let bundle = std::env::current_exe().ok().and_then(|exe| crate::cli::bundle_of(&exe).map(Path::to_owned));
+        // Downloaded by a run that ended without installing it.
+        if let Some(bundle) = &bundle {
+            let _ = std::fs::remove_dir_all(staging(bundle));
+        }
         Updates { state: State::Idle, bundle, next_check: Instant::now(), work: None, ctx: ctx.clone() }
     }
 
@@ -82,7 +90,7 @@ impl Updates {
     /// Look for a newer release. Unless the user `asked`, only finding one shows.
     pub fn check(&mut self, asked: bool) {
         self.next_check = Instant::now() + CHECK_EVERY;
-        if !self.possible() || self.work.is_some() || matches!(self.state, State::Installed(_)) {
+        if !self.possible() || self.work.is_some() || matches!(self.state, State::Ready(_) | State::Installed(_)) {
             return;
         }
         let before = self.state.clone();
@@ -97,11 +105,22 @@ impl Updates {
         });
     }
 
-    /// Download and install the release on offer.
-    pub fn install(&mut self) {
+    /// Download the release on offer.
+    pub fn download(&mut self) {
         let (State::Available(release), Some(bundle), None) = (&self.state, &self.bundle, &self.work) else { return };
         let (release, bundle) = (release.clone(), bundle.clone());
         self.state = State::Downloading(release.clone());
+        self.start(move || match download(&release, &bundle) {
+            Ok(()) => State::Ready(release),
+            Err(e) => State::Failed(e, Some(release)),
+        });
+    }
+
+    /// Install the downloaded release; the app restarts right after.
+    pub fn install(&mut self) {
+        let (State::Ready(release), Some(bundle), None) = (&self.state, &self.bundle, &self.work) else { return };
+        let (release, bundle) = (release.clone(), bundle.clone());
+        self.state = State::Installing(release.clone());
         self.start(move || match install(&release, &bundle) {
             Ok(()) => State::Installed(release),
             Err(e) => State::Failed(e, Some(release)),
@@ -137,6 +156,15 @@ impl Updates {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let _ = command.spawn();
+    }
+}
+
+impl Drop for Updates {
+    /// Closed without installing what was downloaded.
+    fn drop(&mut self) {
+        if let Some(bundle) = &self.bundle {
+            let _ = std::fs::remove_dir_all(staging(bundle));
+        }
     }
 }
 
@@ -177,27 +205,46 @@ fn newer(version: &str, than: &str) -> bool {
     matches!((numbers(version), numbers(than)), (Some(a), Some(b)) if a > b)
 }
 
-/// Replace `bundle` with the app of `release`. If anything fails, `bundle` stays as it was.
-fn install(release: &Release, bundle: &Path) -> Result<(), String> {
-    let parent = bundle.parent().ok_or("the app has no folder")?;
-    // Next to the app: moving it into place is then a rename, all or nothing.
-    let work = parent.join(format!(".AfterSight-update-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir(&work).map_err(|e| format!("cannot write in {}: {e}", parent.display()))?;
-    let result = download(release, &work).and_then(|new| swap(&new, bundle, &work.join("old.app")));
-    let _ = std::fs::remove_dir_all(&work);
+/// Where a download waits to be installed. Next to the app: moving it into place is then a
+/// rename, all or nothing.
+fn staging(bundle: &Path) -> PathBuf {
+    bundle.with_file_name(".AfterSight-update")
+}
+
+/// The downloaded app, inside `staging`.
+fn staged_app(dir: &Path) -> PathBuf {
+    dir.join("new/AfterSight.app")
+}
+
+/// Download `release` next to `bundle` and check it. If anything fails, nothing is left.
+fn download(release: &Release, bundle: &Path) -> Result<(), String> {
+    let dir = staging(bundle);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).map_err(|e| format!("cannot write in {}: {e}", dir.with_file_name("").display()))?;
+    let zip = dir.join("app.zip");
+    let result = run(curl(&release.download).args(["--max-time", "900", "--output"]).arg(&zip), "could not download it")
+        .and_then(|_| run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(dir.join("new")), "could not unpack it"))
+        .and_then(|_| check(&staged_app(&dir), release));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     result
 }
 
-/// Download `release` into `dir` and check it. Returns the new app.
-fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
-    let zip = dir.join("app.zip");
-    run(curl(&release.download).args(["--max-time", "900", "--output"]).arg(&zip), "could not download it")?;
-    let out = dir.join("new");
-    run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&out), "could not unpack it")?;
-    let app = out.join("AfterSight.app");
+/// Replace `bundle` with the app downloaded before. If anything fails, `bundle` stays as it was.
+fn install(release: &Release, bundle: &Path) -> Result<(), String> {
+    let dir = staging(bundle);
+    let new = staged_app(&dir);
+    // Again: it may have been waiting for days.
+    let result = check(&new, release).and_then(|_| swap(&new, bundle, &dir.join("old.app")));
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// Whether `app` is signed by us and is the version of `release`.
+fn check(app: &Path, release: &Release) -> Result<(), String> {
     run(
-        Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", SIGNED_BY_US]).arg(&app),
+        Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", SIGNED_BY_US]).arg(app),
         "the download is not signed by AfterSight's developer",
     )?;
     // Signed by us, but is it what the release says? Also proves that it runs here.
@@ -205,7 +252,7 @@ fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
     if version.trim() != format!("aftersight {}", release.version) {
         return Err(format!("the download is not version {} but \"{}\"", release.version, version.trim()));
     }
-    Ok(app)
+    Ok(())
 }
 
 /// Put `new` where `bundle` is, which goes to `old`; undone if the second half fails.
@@ -287,9 +334,13 @@ mod tests {
             page: String::new(),
             download: format!("file://{}", file.display()),
         };
+        let error = download(&release(&zip), &installed).unwrap_err();
+        assert!(error.contains("not signed"), "{error}");
+        // Nor one changed after it was downloaded.
+        app(&staged_app(&staging(&installed)), "aftersight 9.9.9");
         let error = install(&release(&zip), &installed).unwrap_err();
         assert!(error.contains("not signed"), "{error}");
-        let error = install(&release(&dir.path().join("missing.zip")), &installed).unwrap_err();
+        let error = download(&release(&dir.path().join("missing.zip")), &installed).unwrap_err();
         assert!(error.contains("could not download"), "{error}");
         assert!(std::fs::read_to_string(exe).unwrap().contains("old"));
         assert_eq!(std::fs::read_dir(installed.parent().unwrap()).unwrap().count(), 1, "nothing left behind");

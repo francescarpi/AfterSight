@@ -8,6 +8,9 @@ use crate::theme::{self, pal};
 use crate::update::{CURRENT, State, Updates};
 use crate::widgets;
 
+const INSTALL: &str = "Close and install";
+const INSTALL_TIP: &str = "AfterSight closes, and opens again with the same repositories";
+
 fn small(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text).font(theme::ui_font(11.5)).color(color)
 }
@@ -21,9 +24,9 @@ fn link(ui: &mut Ui, text: &str, tip: &str) -> bool {
 pub fn notice(app: &App, updates: &mut Updates, ui: &mut Ui) -> bool {
     match updates.state.clone() {
         State::Available(release) => {
-            let tip = format!("Download version {} and restart AfterSight", release.version);
+            let tip = format!("Download version {}. It is installed later, when you say so.", release.version);
             if link(ui, &format!("Update to {}", release.version), &tip) {
-                updates.install();
+                updates.download();
             }
             if link(ui, "What's new", &release.page) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(release.page));
@@ -31,6 +34,16 @@ pub fn notice(app: &App, updates: &mut Updates, ui: &mut Ui) -> bool {
         }
         State::Downloading(release) => {
             ui.label(small(format!("Downloading {}…", release.version), pal().muted));
+        }
+        State::Ready(release) => {
+            ui.label(small(format!("{} is downloaded", release.version), pal().muted));
+            let button = egui::Button::new(small(INSTALL, pal().on_accent)).fill(pal().accent).min_size(egui::vec2(0.0, 20.0));
+            if ui.add(button).on_hover_text(INSTALL_TIP).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                updates.install();
+            }
+        }
+        State::Installing(release) => {
+            ui.label(small(format!("Installing {}…", release.version), pal().muted));
         }
         State::Installed(_) if app.comment.is_some() => {
             ui.label(small("Restarts to update when you finish the comment", pal().muted));
@@ -77,18 +90,27 @@ pub fn settings_row(ui: &mut Ui, settings: &mut Settings, updates: &mut Updates,
                     State::Available(release) => {
                         let label = format!("Update to {}", release.version);
                         if widgets::button(ui, None, &label, None, true).clicked() {
+                            updates.download();
+                        }
+                        return;
+                    }
+                    State::Ready(release) => {
+                        let status = format!("{} is downloaded", release.version);
+                        if widgets::button(ui, None, INSTALL, None, true).on_hover_text(INSTALL_TIP).clicked() {
                             updates.install();
                         }
+                        ui.label(text(status, pal().muted));
                         return;
                     }
                     State::Checking => "Checking…".to_owned(),
                     State::Downloading(release) => format!("Downloading {}…", release.version),
+                    State::Installing(release) => format!("Installing {}…", release.version),
                     State::Installed(_) => "Restarting…".to_owned(),
                     State::UpToDate => "You have the latest version".to_owned(),
                     State::Failed(error, _) => error.clone(),
                     State::Idle | State::Updated => String::new(),
                 };
-                let busy = matches!(updates.state, State::Checking | State::Downloading(_) | State::Installed(_));
+                let busy = matches!(updates.state, State::Checking | State::Downloading(_) | State::Installing(_) | State::Installed(_));
                 if !busy && widgets::button(ui, None, "Check now", None, false).clicked() {
                     updates.check(true);
                 }
