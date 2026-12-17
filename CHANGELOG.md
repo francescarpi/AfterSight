@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-17
+
 - `⌘S` (or the button next to the tabs) reduces the sidebar to a narrow strip with the progress of
   the review and a mark per file. It stays that way the next time.
 - Comments no longer have to be sent. Leave them while you review: when every file is marked as
