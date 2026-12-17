@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-17
+
 - The themes in the settings are in a box that scrolls, so the fonts below are always in view.
 
 ## 0.3.0 - 2026-12-17
