@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-17
+
 - Updates are no longer installed as soon as they are downloaded: AfterSight waits until you click
   *Close and install*.
 
