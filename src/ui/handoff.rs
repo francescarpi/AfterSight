@@ -41,6 +41,12 @@ fn bar_text(app: &App) -> Option<(String, String)> {
         };
         return Some((title.into(), summary.split_whitespace().collect::<Vec<_>>().join(" ")));
     }
+    if h.approved.is_some() && h.drafts.is_empty() {
+        return Some((
+            "Review complete, and the agent knows".into(),
+            "This window closes when the changes are committed".into(),
+        ));
+    }
     if h.undelivered > 0 {
         return Some((
             format!("{} sent", comments(h.undelivered)),

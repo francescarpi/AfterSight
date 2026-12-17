@@ -236,11 +236,31 @@ impl Shell {
         self.shared.fonts.update(ctx, settings.ui_font.as_deref(), settings.code_font.as_deref());
     }
 
-    /// The main window was asked to close while others are open: eframe would quit, so the
-    /// close is cancelled and the main window takes over the next window instead (its
-    /// repository, place and size), which then goes away.
+    /// Close the windows whose review an agent asked for, once approved and committed.
+    fn close_finished(&mut self, ctx: &egui::Context) {
+        for i in (0..self.windows.len()).rev() {
+            if !std::mem::take(&mut self.windows[i].app.finished) {
+                continue;
+            }
+            if i > 0 {
+                let closed = self.windows.remove(i);
+                if self.focused == closed.id {
+                    self.focused = ViewportId::ROOT;
+                }
+            } else if self.windows.len() > 1 {
+                self.close_main_window(ctx);
+            } else {
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            }
+            // The other windows only go away when the main one is drawn.
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Closing the main window while others are open would quit eframe, so it takes over the
+    /// next window instead (its repository, place and size), which then goes away.
     fn close_main_window(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
         let next = self.windows.remove(1);
         let (outer, inner) = ctx.input_for(next.id, |i| (i.viewport().outer_rect, i.viewport().inner_rect));
         if let Some(outer) = outer {
@@ -273,6 +293,10 @@ impl eframe::App for Shell {
     /// Runs before every `ui`, and also while the window is hidden, when `ui` does not.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_messages(ctx);
+        for w in &mut self.windows {
+            w.app.tick(ctx);
+        }
+        self.close_finished(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -311,6 +335,7 @@ impl eframe::App for Shell {
             self.focused = ViewportId::ROOT;
         }
         if main_close && self.windows.len() > 1 {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
             self.close_main_window(&ctx);
         }
 

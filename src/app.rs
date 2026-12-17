@@ -111,6 +111,8 @@ pub struct App {
     pub open_elsewhere: Vec<PathBuf>,
     /// Repositories opened in this window since the last frame (for the recent list).
     pub opened: Vec<PathBuf>,
+    /// The review an agent asked for is approved and committed: the window can close.
+    pub finished: bool,
     egui_ctx: egui::Context,
 }
 
@@ -148,6 +150,7 @@ impl App {
             folder_pick: None,
             open_elsewhere: Vec::new(),
             opened: Vec::new(),
+            finished: false,
             egui_ctx: ctx.clone(),
         }
     }
@@ -244,6 +247,7 @@ impl App {
                                 self.snapshot = Some(snap);
                             }
                             self.error = None;
+                            self.check_finished();
                         }
                         Err(e) => self.error = Some(e),
                     }
@@ -352,6 +356,24 @@ impl App {
     /// Every changed file (in any scope) is reviewed.
     pub fn all_reviewed(&self) -> bool {
         self.snapshot.as_ref().is_some_and(|s| !s.files.is_empty() && s.files.iter().all(|f| self.reviews.is_reviewed(f)))
+    }
+
+    /// After an agent is told that everything is reviewed, the window is done once those
+    /// changes are committed: nothing left, and a new commit (not just discarded changes).
+    fn check_finished(&mut self) {
+        let Some(approved_on) = &self.handoff.approved else { return };
+        let Some(snap) = &self.snapshot else { return };
+        if !snap.files.is_empty() {
+            if !self.all_reviewed() {
+                self.handoff.drop_approval();
+            }
+            return;
+        }
+        let committed = snap.head.as_ref().map(|c| &c.hash) != approved_on.as_ref();
+        if committed && self.comment.is_none() && self.handoff.drafts.is_empty() {
+            self.handoff.drop_approval();
+            self.finished = true;
+        }
     }
 
     /// Open the panel to comment on the selected file.
@@ -627,6 +649,16 @@ impl App {
 }
 
 impl App {
+    /// What does not need drawing: watching the repository. Also runs while the window is hidden.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_worker();
+        if self.repo.is_some() && !self.status_in_flight && self.last_refresh.elapsed() >= REFRESH_EVERY {
+            self.refresh();
+        }
+        // Wake up for auto-refresh and the "updated N s ago" label.
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     /// One frame of this window: background results, auto-refresh, keys, drawing.
     pub fn frame(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
         if self.pick_on_start {
@@ -634,12 +666,7 @@ impl App {
             self.pick_folder();
         }
         self.poll_folder_pick();
-        self.poll_worker();
-        if self.repo.is_some() && !self.status_in_flight && self.last_refresh.elapsed() >= REFRESH_EVERY {
-            self.refresh();
-        }
-        // Wake up for auto-refresh and the "updated N s ago" label.
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        self.tick(ui.ctx());
 
         self.update_layout();
         self.handle_keys(ui.ctx());

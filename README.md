@@ -95,7 +95,8 @@ From then on, when an agent finishes its changes:
 2. You review. `r` marks a file as reviewed; `c` writes a comment on it, and **Send comments**
    gives them to the agent, which makes the changes and asks again. Files it touches go back
    to *to review*.
-3. When everything is reviewed, the agent is told, and suggests committing and pushing.
+3. When everything is reviewed, the agent is told, and suggests committing and pushing. Once
+   all the changes are committed, the window closes by itself.
 
 Agents cannot mark files as reviewed: only you can. To make sure an agent always asks, add
 something like this to your `AGENTS.md` or `CLAUDE.md`:

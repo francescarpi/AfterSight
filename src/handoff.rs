@@ -8,6 +8,8 @@
 //!   so an old one means the agent is gone.
 //! - `drafts.json`: comments not sent yet; only the window uses it, except that an agent
 //!   is never told "approved" while there are some.
+//! - `approved.json`: an agent was told that everything is reviewed, and the commit it was
+//!   on: the window closes when the changes are committed.
 //! - `feedback.json`: comments sent; the agent's side removes them once delivered.
 
 use std::path::{Path, PathBuf};
@@ -84,12 +86,18 @@ pub struct Handoff {
     pub drafts: Vec<Comment>,
     /// Comments sent that no agent has picked up yet.
     pub undelivered: usize,
+    /// An agent was told that everything is reviewed: the commit (if any) it was on.
+    pub approved: Option<Option<String>>,
 }
 
 impl Handoff {
     pub fn load(git_dir: Option<PathBuf>) -> Self {
         let dir = git_dir.map(|d| d.join(review::DIR));
         let drafts = dir.as_ref().map(|d| read_comments(&d.join("drafts.json"))).unwrap_or_default();
+        // An approval is for the window that was open then, not for one opened later.
+        if let Some(d) = &dir {
+            let _ = remove(&d.join("approved.json"));
+        }
         let mut h = Handoff { dir, drafts, ..Default::default() };
         h.poll();
         h
@@ -105,6 +113,16 @@ impl Handoff {
             .and_then(|_| read_json(&file))
             .map(|v| v["summary"].as_str().unwrap_or_default().to_owned());
         self.undelivered = read_comments(&dir.join("feedback.json")).len();
+        self.approved = read_json(&dir.join("approved.json")).map(|v| v["head"].as_str().map(str::to_owned));
+    }
+
+    /// There are changes nobody approved: committing them does not finish the review.
+    pub fn drop_approval(&mut self) {
+        if self.approved.take().is_some()
+            && let Some(dir) = &self.dir
+        {
+            let _ = remove(&dir.join("approved.json"));
+        }
     }
 
     pub fn draft(&self, path: &str) -> Option<&str> {
@@ -145,6 +163,8 @@ impl Handoff {
 /// How a review is going.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
+    /// The last commit.
+    pub head: Option<String>,
     /// Files with changes.
     pub files: Vec<String>,
     /// The ones still to review.
@@ -249,6 +269,7 @@ impl Review {
                 .collect::<Vec<_>>()
         };
         Ok(Status {
+            head: snapshot.head.as_ref().map(|c| c.hash.clone()),
             files: paths(false),
             pending: paths(true),
             feedback: read_comments(&self.file("feedback.json")),
@@ -263,6 +284,7 @@ impl Review {
             Some(s) => s.to_owned(),
             None => read_json(&file).and_then(|v| v["summary"].as_str().map(str::to_owned)).unwrap_or_default(),
         };
+        let _ = remove(&self.file("approved.json"));
         write_json(&file, &json!({ "summary": summary }))
     }
 
@@ -271,9 +293,12 @@ impl Review {
         let _ = remove(&self.file("request.json"));
     }
 
-    /// The comments in `status` reached the agent: do not deliver them again. Any sent in
-    /// the meantime stay for the next time.
+    /// `status` reached the agent. If it was the approval, the window is told; if it had
+    /// comments, they are not delivered again (any sent in the meantime stay for next time).
     pub fn delivered(&self, status: &Status) {
+        if status.outcome() == Outcome::Approved {
+            let _ = write_json(&self.file("approved.json"), &json!({ "head": status.head }));
+        }
         let file = self.file("feedback.json");
         let now = read_comments(&file);
         let _ = write_comments(&file, now.get(status.feedback.len()..).unwrap_or_default());

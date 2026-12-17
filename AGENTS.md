@@ -196,6 +196,12 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - "Approved" = every file in the All scope reviewed, no unsent drafts, no undelivered comments.
   Sending comments puts their files back to pending. Comments are removed only after the reply
   has been written, so an agent that dies does not lose them.
+- **The window closes by itself** after an approved review is committed: telling the agent
+  "approved" writes `approved.json` with the current commit, and the window closes (the last
+  one quits the app) when nothing is left to commit and `HEAD` has moved. Unreviewed changes
+  or a new request drop the approval; so does opening the repository again. It is the app that
+  does it, not the agent, so it cannot be forgotten. The repository is polled in `App::tick`,
+  called from `Shell::logic`, because the window is usually hidden by then.
 - A request not renewed for 60 s is from an agent that is gone; the bar disappears.
 - **The socket is only for "show this repository"**: next to eframe's storage, `app.sock`
   (`app-debug.sock` in debug builds, so `cargo run` and the installed app do not mix), or
