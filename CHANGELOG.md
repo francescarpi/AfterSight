@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-17
+
 - Six more themes: Gruvbox Dark and Light, Tokyo Night, One Dark, High Contrast and Amber Phosphor.
 
 ## 0.2.2 - 2026-12-17
