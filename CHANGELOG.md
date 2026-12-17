@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-17
+
 - macOS: dragging the window by the top part of its bar no longer starts two drags at once,
   which could send it to the wrong screen when there are several.
 - macOS: the close, minimize and zoom buttons are centered in the top bar again.
