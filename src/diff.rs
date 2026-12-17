@@ -69,8 +69,6 @@ pub const EXPAND_STEP: u32 = 20;
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub rows: Vec<Row>,
-    /// Row where each hunk starts (its header, or its first line once merged).
-    pub hunk_rows: Vec<usize>,
     /// Lines still hidden in each fold (`hunks.len() + 1` of them).
     pub hidden: Vec<u32>,
 }
@@ -284,7 +282,6 @@ fn fold_ranges(diff: &FileDiff) -> Vec<Option<FoldRange>> {
 pub fn layout(diff: &FileDiff, folds: &[Fold], split: bool) -> Layout {
     let ranges = fold_ranges(diff);
     let mut rows = vec![Row::Gap];
-    let mut hunk_rows = Vec::new();
     let mut hidden = Vec::new();
 
     // Lines of fold `g` shown from its top and from its bottom, and whether it is fully
@@ -313,13 +310,10 @@ pub fn layout(diff: &FileDiff, folds: &[Fold], split: bool) -> Layout {
             if h > 0 {
                 rows.push(Row::Gap);
             }
-            hunk_rows.push(rows.len());
             rows.push(Row::Hunk(h));
             if let Some(r) = ranges[h] {
                 rows.extend((r.end + 1 - up..=r.end).map(|n| r.row(n)));
             }
-        } else {
-            hunk_rows.push(rows.len());
         }
 
         if !split {
@@ -363,7 +357,7 @@ pub fn layout(diff: &FileDiff, folds: &[Fold], split: bool) -> Layout {
         }
     }
     rows.push(Row::Gap);
-    Layout { rows, hunk_rows, hidden }
+    Layout { rows, hidden }
 }
 
 /// Apply one click on an expand button of fold `g` to `fold`.

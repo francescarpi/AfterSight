@@ -42,7 +42,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 |---|---|
 | `src/main.rs` | Startup: arguments, eframe. |
 | `src/shell.rs` | The windows (one per repository), what they share (settings, fonts), recent repositories, persistence. |
-| `src/app.rs` | One window's state and non-drawing logic: selection, scope, diff cache, hunk jumps, shortcuts. |
+| `src/app.rs` | One window's state and non-drawing logic: selection, scope, diff cache, folds, shortcuts. |
 | `src/macos.rs` | macOS only: native menu bar (`muda`) and the traffic lights of every window. |
 | `src/worker.rs` | Background threads: repository status and diff loading/highlighting. |
 | `src/git.rs` | Calls to the `git` CLI: status, numstat, branch, last commit, diff of one file. |
@@ -89,7 +89,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the repository status, the other loads, parses and highlights diffs. They send events over
   a channel and request a repaint.
 - On the diff thread the selected file always goes first, and a new selection drops older
-  pending ones (pressing `Ctrl+N` ten times does not queue ten loads).
+  pending ones (pressing `n` ten times does not queue ten loads).
 - **Cache of highlighted diffs** per (file, scope) in `app.rs`: going back to a file is
   instant. It is still re-requested in the background and only replaced if the hash of the
   `git diff` output changed.
@@ -136,7 +136,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the diff view mode (unified / side by side), the last repository (the focused window's),
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
-- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `Ctrl+N/P` file, `n/p` hunk, `j/k` (or
+- Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `n/p` (or `Ctrl+N/P`) file, `j/k` (or
   up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
   `Ctrl+N/P` is the real Control key on every platform.
 
@@ -169,7 +169,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   three ways) selects the next file still to review (or the previous one if it was the last).
   Marking another file from the sidebar leaves the selection alone.
 - The sidebar splits files into **TO REVIEW** and **REVIEWED** sections (each with its own
-  folder tree, both collapsible), with an "N of M reviewed" progress bar above. `Ctrl+N/P` follows
+  folder tree, both collapsible), with an "N of M reviewed" progress bar above. `n/p` follows
   that order, so pending files come first.
 - A mark stores the file's **fingerprint**: hash of the file's blob in the base commit
   (`git diff --raw`) plus its current content (size + mtime above 16 MB). If the fingerprint
@@ -206,15 +206,14 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   (then cuts the name itself), with the full path on hover. Sidebar folder rows do the same.
   The "changed since review" chip shrinks to an amber dot when it would cut the file name.
 - The diff is painted with `ScrollArea::show_rows` and fixed-height rows (`ROW_H`), so only
-  what is visible gets drawn and jumping to a hunk is arithmetic (`row × theme::row_h()`).
+  what is visible gets drawn and scrolling to a row is arithmetic (`row × theme::row_h()`).
 - **Expanding folds** (the unchanged lines between hunks, before the first and after the
   last): the diff thread also reads the file's new side (`git::new_side`: the index for
   Staged, the working tree otherwise; only when the file exists on both sides) and highlights
   all of it into `FileDiff::source`. That is sent as a second event, after the diff, and waits
   for an idle moment, so big files do not delay the diff. `App` keeps how far each fold is
   open per diff (`diff::Fold`, `down` lines from its top, `up` from its bottom) and caches
-  the rows built by `diff::layout` (`App::layout`), which every view, the minimap and the
-  hunk jumps use. Buttons sit in the hunk header's gutter: ↑ shows 20 lines above the hunk,
+  the rows built by `diff::layout` (`App::layout`), which every view and the minimap use. Buttons sit in the hunk header's gutter: ↑ shows 20 lines above the hunk,
   ↓ 20 below the previous one, ↕ all when 20 or fewer are left; a fully open fold drops the
   header and the hunks join.
 - Side-by-side view: runs of deleted and added lines are paired row by row; the changed word

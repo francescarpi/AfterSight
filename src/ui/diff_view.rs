@@ -154,8 +154,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn file_header(app: &mut App, ui: &mut Ui) {
     let Some(file) = app.selected_file().cloned() else { return };
-    let hunks = app.hunk_rows().len();
-    let current = app.current_hunk();
     let reviewed = app.reviews.is_reviewed(&file);
     let changed = app.reviews.changed_since_review(&file);
     egui::Panel::top("file-header")
@@ -172,17 +170,6 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                 ui.add_space(6.0);
                 if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
                     ui.ctx().copy_text(file.path.clone());
-                }
-                if widgets::icon_button(ui, Icon::ChevronDown, "Next hunk (n)", hunks > 1).clicked() {
-                    app.jump_hunk(true);
-                }
-                if widgets::icon_button(ui, Icon::ChevronUp, "Previous hunk (p)", hunks > 1).clicked() {
-                    app.jump_hunk(false);
-                }
-                if hunks > 0 {
-                    let word = if hunks == 1 { "hunk" } else { "hunks" };
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!("{} of {hunks} {word}", current.min(hunks))).font(theme::ui_font(12.0)).color(pal().muted));
                 }
                 ui.add_space(16.0);
 

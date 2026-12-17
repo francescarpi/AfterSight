@@ -476,32 +476,6 @@ impl App {
         self.update_layout();
     }
 
-    /// Row indices where hunks start, in the current view.
-    pub fn hunk_rows(&self) -> Vec<usize> {
-        self.layout.hunk_rows.clone()
-    }
-
-    /// 1-based index of the hunk at the top of the viewport.
-    pub fn current_hunk(&self) -> usize {
-        let top = self.scroll.offset + crate::theme::row_h() * 1.5;
-        self.hunk_rows().iter().filter(|&&r| r as f32 * crate::theme::row_h() <= top).count().max(1)
-    }
-
-    pub fn jump_hunk(&mut self, forward: bool) {
-        let rows = self.hunk_rows();
-        let offset = self.scroll.offset;
-        // Leave the gap row above the hunk header visible.
-        let target = |r: usize| (r.saturating_sub(1)) as f32 * crate::theme::row_h();
-        let next = if forward {
-            rows.iter().map(|&r| target(r)).find(|&y| y > offset + 1.0)
-        } else {
-            rows.iter().rev().map(|&r| target(r)).find(|&y| y < offset - 1.0)
-        };
-        if let Some(y) = next {
-            self.pending_scroll = Some(y);
-        }
-    }
-
     /// The theme or code size changed: highlighted diffs must be loaded again.
     pub fn restyle(&mut self) {
         self.show_selected();
@@ -562,8 +536,8 @@ impl App {
                 (Key::ArrowDown, "scroll-down"),
                 (Key::K, "scroll-up"),
                 (Key::ArrowUp, "scroll-up"),
-                (Key::N, "next-hunk"),
-                (Key::P, "prev-hunk"),
+                (Key::N, "next-file"),
+                (Key::P, "prev-file"),
                 (Key::L, "scroll-right"),
                 (Key::ArrowRight, "scroll-right"),
                 (Key::H, "scroll-left"),
@@ -589,8 +563,6 @@ impl App {
                 "scroll-up" => self.scroll_vertically(-1.0),
                 "scroll-right" => self.scroll_horizontally(1.0),
                 "scroll-left" => self.scroll_horizontally(-1.0),
-                "next-hunk" => self.jump_hunk(true),
-                "prev-hunk" => self.jump_hunk(false),
                 "toggle-reviewed" => {
                     if let Some(path) = self.selected.clone() {
                         self.toggle_reviewed(&path);

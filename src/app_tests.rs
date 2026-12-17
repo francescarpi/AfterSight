@@ -47,6 +47,20 @@ impl Harness {
         self.ctx.run_ui(Self::input(), |ui| app.frame(ui, shared)).drop_without_applying_deltas();
     }
 
+    /// One frame in which `key` is pressed (no modifiers).
+    fn press(&mut self, key: egui::Key) {
+        let mut input = Self::input();
+        input.events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let (app, shared) = (&mut self.app, &mut self.shared);
+        self.ctx.run_ui(input, |ui| app.frame(ui, shared)).drop_without_applying_deltas();
+    }
+
     /// Draw frames until `done` holds (the background threads need a moment).
     fn settle(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let start = Instant::now();
@@ -102,7 +116,7 @@ fn every_file_in_every_view_and_scope() {
                 h.show(&path);
                 let loaded = h.app.loaded.as_ref().unwrap();
                 assert!(!loaded.diff.hunks.is_empty(), "{path} has no hunks");
-                assert_eq!(h.app.layout.hunk_rows.len(), loaded.diff.hunks.len());
+                assert_eq!(h.app.layout.hidden.len(), loaded.diff.hunks.len() + 1);
             }
         }
     }
@@ -151,7 +165,6 @@ fn expanding_folds() {
     h.app.expand_fold(1, Expand::All);
     assert_eq!(hidden(&h)[1], 0);
     assert!(!h.app.layout.rows.contains(&Row::Hunk(1)));
-    assert_eq!(h.app.layout.hunk_rows.len(), 2);
 
     // Kept per file and per view.
     h.show("one.txt");
@@ -190,4 +203,17 @@ fn moving_between_files_and_reviewing() {
     assert!(h.app.reviews.is_reviewed(h.app.snapshot.as_ref().unwrap().files.iter().find(|f| f.path == paths[0]).unwrap()));
     assert_ne!(h.app.selected.as_deref(), Some(paths[0].as_str()));
     h.frame();
+}
+
+#[test]
+fn n_and_p_move_between_files() {
+    let mut h = Harness::open(sample_repo());
+    let paths = h.paths();
+    h.show(&paths[0]);
+    h.press(egui::Key::N);
+    assert_eq!(h.app.selected.as_deref(), Some(paths[1].as_str()));
+    h.press(egui::Key::N);
+    assert_eq!(h.app.selected.as_deref(), Some(paths[2].as_str()));
+    h.press(egui::Key::P);
+    assert_eq!(h.app.selected.as_deref(), Some(paths[1].as_str()));
 }

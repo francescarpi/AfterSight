@@ -124,7 +124,7 @@ fn status_bar(app: &mut App, ui: &mut Ui) {
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(small(
-                        "⌃N / ⌃P  file · n / p  hunk · h j k l  scroll · r  reviewed · v  view".into(),
+                        "n / p  file · h j k l  scroll · r  reviewed · v  view".into(),
                         pal().muted,
                     ));
                     if let Some(l) = &app.loaded {
