@@ -1,0 +1,20 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). Before 1.0, the middle number
+goes up with new features and the last one with fixes.
+
+Write each change under *Unreleased*, for the people who use the app; `scripts/release.sh`
+turns that section into the next version and its release notes.
+
+## Unreleased
+
+First release with a ready-made app.
+
+- Review the changes of a git repository file by file: unified and side-by-side views, changed
+  words highlighted, expandable context, and syntax highlighting for about 200 languages.
+- Mark files as reviewed; a file that changes again goes back to pending.
+- Coding agents can ask for a review and wait for it, through an MCP server
+  (`aftersight mcp install`) or the command line (`aftersight wait`).
+- Send comments to the agent: on lines, on a file or on the whole change.
+- One window per repository, with the recent ones in the File menu.
+- Themes, fonts and sizes to choose from.

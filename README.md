@@ -124,8 +124,8 @@ scripts/bundle-macos.sh --universal  # Apple Silicon + Intel
 scripts/bundle-macos.sh --install    # also copies it to /Applications
 ```
 
-The bundle is signed ad hoc, which is fine for your own Mac. Sharing it with others would
-need a Developer ID signature and notarization.
+The bundle is signed ad hoc, which is fine for your own Mac. The ones to share are made with
+`scripts/release.sh` (see below).
 
 When opened from Finder, the app reopens the last repository (or asks for a folder).
 
@@ -135,6 +135,14 @@ When opened from Finder, the app reopens the last repository (or asks for a fold
 cargo build
 cargo test                                          # unit, git and headless UI tests
 cargo test -q time_load -- --ignored --nocapture    # times git / parsing / highlighting
+```
+
+To publish a version (maintainer only: it needs the signing certificate), write what changed
+under *Unreleased* in [`CHANGELOG.md`](CHANGELOG.md) and run:
+
+```sh
+scripts/release.sh 0.2.0 --dry-run   # builds and signs, sends nothing
+scripts/release.sh 0.2.0             # tests, signs, notarizes, asks, then tags and publishes
 ```
 
 See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind it.

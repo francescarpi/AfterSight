@@ -17,9 +17,11 @@ cargo run                    # no path: reopens the last repository, or asks for
 cargo run -- --help          # the commands without a window (wait, status, mcp)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
-scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install)
+scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal, --install, --sign)
+scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 ```
 
+- A change users will notice gets a line under *Unreleased* in `CHANGELOG.md`, in the same commit.
 - Commit messages: no `Co-Authored-By` trailer (or any other AI attribution).
 - The global pre-commit hook asks to confirm the author; it is already approved in this
   repo (`.git/.name_and_email_approved`).
@@ -64,7 +66,9 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
 | `docs/screenshot.png` | README screenshot: a demo repo, taken with `screencapture -o -l <window id>` at 1440×900 pt, running with `HOME` pointed at a scratch folder (path shows as `~/…`, own settings). |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
-| `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, ad hoc signature. |
+| `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, signature. |
+| `scripts/release.sh` | Publishes a version: tests, signed and notarized app, commit, tag, GitHub release. |
+| `CHANGELOG.md` | What changed in each version; its *Unreleased* section becomes the next release notes. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
 ## Decisions
@@ -269,8 +273,17 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 
 ### Packaging
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,
-  `lipo`, `codesign`). Bundle id `dev.aftersight.app`; version from `Cargo.toml`. Signed ad hoc:
-  good for this Mac; sharing it needs a Developer ID signature + notarization (not done).
+  `lipo`, `codesign`). Bundle id `dev.aftersight.app`; version from `Cargo.toml`. Signed ad hoc by
+  default, which is good for this Mac; `--sign` uses the Developer ID certificate.
+- **Versions**: semantic versioning; `Cargo.toml` is the only place with the number. Before
+  1.0, features raise the middle number and fixes the last one. Tags are `v0.2.0`.
+- **Releases are made on the maintainer's Mac** with `scripts/release.sh`, not in GitHub
+  Actions, so the certificate and the notarizing credentials (a `notarytool` keychain profile
+  called `aftersight`) never leave it. Nothing is committed or pushed until the app is
+  built, signed and notarized, and the script asks before publishing. The asset is
+  `AfterSight-<version>-macos.zip`, for Apple Silicon and Intel.
+- The universal build uses rustup's cargo even if Homebrew's comes first in the `PATH`:
+  Homebrew's Rust has no Intel target.
 - Opened from Finder there is no path argument, so the app reopens the last repository or
   asks for a folder.
 
