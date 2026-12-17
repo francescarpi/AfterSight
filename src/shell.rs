@@ -236,7 +236,7 @@ impl Shell {
         self.shared.fonts.update(ctx, settings.ui_font.as_deref(), settings.code_font.as_deref());
     }
 
-    /// Close the windows whose review an agent asked for, once approved and committed.
+    /// Close the windows whose review an agent asked for, once the agent knows it is complete.
     fn close_finished(&mut self, ctx: &egui::Context) {
         for i in (0..self.windows.len()).rev() {
             if !std::mem::take(&mut self.windows[i].app.finished) {

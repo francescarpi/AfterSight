@@ -111,7 +111,7 @@ pub struct App {
     pub open_elsewhere: Vec<PathBuf>,
     /// Repositories opened in this window since the last frame (for the recent list).
     pub opened: Vec<PathBuf>,
-    /// The review an agent asked for is approved and committed: the window can close.
+    /// The agent that asked for the review knows that everything is reviewed: the window can close.
     pub finished: bool,
     egui_ctx: egui::Context,
 }
@@ -247,7 +247,9 @@ impl App {
                                 self.snapshot = Some(snap);
                             }
                             self.error = None;
-                            self.check_finished();
+                            // Never close on a comment being written.
+                            self.finished =
+                                self.handoff.approved && self.comment.is_none() && self.handoff.drafts.is_empty();
                         }
                         Err(e) => self.error = Some(e),
                     }
@@ -356,24 +358,6 @@ impl App {
     /// Every changed file (in any scope) is reviewed.
     pub fn all_reviewed(&self) -> bool {
         self.snapshot.as_ref().is_some_and(|s| !s.files.is_empty() && s.files.iter().all(|f| self.reviews.is_reviewed(f)))
-    }
-
-    /// After an agent is told that everything is reviewed, the window is done once those
-    /// changes are committed: nothing left, and a new commit (not just discarded changes).
-    fn check_finished(&mut self) {
-        let Some(approved_on) = &self.handoff.approved else { return };
-        let Some(snap) = &self.snapshot else { return };
-        if !snap.files.is_empty() {
-            if !self.all_reviewed() {
-                self.handoff.drop_approval();
-            }
-            return;
-        }
-        let committed = snap.head.as_ref().map(|c| &c.hash) != approved_on.as_ref();
-        if committed && self.comment.is_none() && self.handoff.drafts.is_empty() {
-            self.handoff.drop_approval();
-            self.finished = true;
-        }
     }
 
     /// Open the panel to comment on the selected file.

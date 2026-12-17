@@ -274,64 +274,33 @@ fn commenting_and_approving_for_an_agent() {
     assert_eq!(review.status().unwrap().outcome(), Outcome::Approved);
 }
 
-/// Reviews every file and lets the agent know, as its wait does.
-fn approve(h: &mut Harness, review: &Review) {
+#[test]
+fn closes_once_the_agent_knows_everything_is_reviewed() {
+    let mut h = Harness::open(sample_repo());
+    let review = Review::of(h._repo.path()).unwrap();
+    review.request(None).unwrap();
     for path in h.paths() {
         h.app.toggle_reviewed(&path);
     }
-    let status = review.status().unwrap();
+    h.app.refresh();
+    h.settle("the request", |app| app.handoff.request.is_some());
+    assert!(!h.app.finished, "the agent does not know yet");
+
+    let status = review.wait(None, || false, |_| {}).unwrap();
     assert_eq!(status.outcome(), Outcome::Approved);
     review.delivered(&status);
+    h.app.comment = Some(crate::ui::handoff::CommentEditor::new("one.txt".into(), String::new()));
     h.app.refresh();
-    h.settle("the approval", |app| app.handoff.approved.is_some());
-}
-
-/// Wait for the window to see the repository as it is now.
-fn reload(h: &mut Harness, files: usize) {
+    h.settle("the approval", |app| app.handoff.approved);
+    assert!(!h.app.finished, "a comment is being written");
+    h.app.comment = None;
     h.app.refresh();
-    h.settle("the new status", |app| app.snapshot.as_ref().is_some_and(|s| s.files.len() == files));
-}
-
-#[test]
-fn closes_once_the_approved_changes_are_committed() {
-    let mut h = Harness::open(sample_repo());
-    let review = Review::of(h._repo.path()).unwrap();
-    approve(&mut h, &review);
-
-    // Committing only some of them is not the end.
-    h._repo.git(&["add", "one.txt"]);
-    h._repo.git(&["commit", "-q", "-m", "one"]);
-    reload(&mut h, 3);
-    assert!(!h.app.finished);
-
-    h._repo.commit_all("the rest");
     h.settle("the end", |app| app.finished);
-}
 
-#[test]
-fn stays_open_without_an_approved_commit() {
-    // Committed, but no agent asked.
-    let mut h = Harness::open(sample_repo());
-    h._repo.commit_all("mine");
-    reload(&mut h, 0);
-    assert!(!h.app.finished);
-
-    // Approved, but then discarded.
-    let mut h = Harness::open(sample_repo());
-    let review = Review::of(h._repo.path()).unwrap();
-    approve(&mut h, &review);
-    h._repo.git(&["stash", "-q", "-u"]);
-    reload(&mut h, 0);
-    assert!(!h.app.finished);
-
-    // Approved, but then something else changed.
-    let mut h = Harness::open(sample_repo());
-    let review = Review::of(h._repo.path()).unwrap();
-    approve(&mut h, &review);
-    h._repo.write("late.txt", "x");
-    h.app.refresh();
-    h.settle("the dropped approval", |app| app.handoff.approved.is_none());
-    h._repo.commit_all("all");
-    reload(&mut h, 0);
+    // Opened again by the user: it stays.
+    h.app.finished = false;
+    let root = h._repo.root();
+    h.app.open(&root);
+    h.settle("the repository again", |app| app.snapshot.is_some());
     assert!(!h.app.finished);
 }

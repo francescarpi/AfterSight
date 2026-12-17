@@ -206,6 +206,11 @@ fn request_review(path: &Path, summary: &str, open: &dyn Fn(&Path) -> Result<(),
     if status.outcome() == Outcome::NothingToReview {
         return Ok(status.message());
     }
+    if status.outcome() == Outcome::Approved {
+        // Nothing to look at: do not open a window only to close it.
+        review.delivered(&status);
+        return Ok(status.message());
+    }
     review.request(Some(summary))?;
     let opened = match open(review.root()) {
         Ok(()) => "The repository is open in AfterSight.".to_owned(),
