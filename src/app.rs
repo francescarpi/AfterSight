@@ -10,7 +10,7 @@ use eframe::egui;
 use crate::diff::{self, Expand, Fold, Layout};
 use crate::git::{self, FileEntry, Scope, Snapshot, Stats};
 use crate::fonts::Fonts;
-use crate::handoff::Handoff;
+use crate::handoff::{Comment, Handoff, Lines};
 use crate::review::Reviews;
 use crate::settings::Settings;
 use crate::theme;
@@ -83,6 +83,8 @@ pub struct App {
     pub handoff: Handoff,
     /// The comment being written (its panel is open).
     pub comment: Option<ui::handoff::CommentEditor>,
+    /// Lines being picked for a comment by dragging over their numbers.
+    pub line_drag: Option<ui::diff_view::LineDrag>,
 
     pub scroll: ScrollInfo,
     /// Scroll to this offset on the next frame.
@@ -134,6 +136,7 @@ impl App {
             reviews: Reviews::default(),
             handoff: Handoff::default(),
             comment: None,
+            line_drag: None,
             scroll: ScrollInfo::default(),
             pending_scroll: None,
             pending_hscroll: None,
@@ -268,6 +271,7 @@ impl App {
                             if self.cache.len() >= CACHE_LIMIT {
                                 self.cache.clear();
                             }
+                            self.follow_lines(&loaded);
                             self.cache.insert(key, loaded.clone());
                             if current {
                                 self.loaded = Some(loaded);
@@ -360,17 +364,65 @@ impl App {
         self.snapshot.as_ref().is_some_and(|s| !s.files.is_empty() && s.files.iter().all(|f| self.reviews.is_reviewed(f)))
     }
 
-    /// Open the panel to comment on the selected file.
-    pub fn edit_comment(&mut self) {
+    /// Open the panel to write a comment, or to edit the draft already on the same place.
+    pub fn edit_comment(&mut self, on: Comment) {
+        let comment = self.handoff.draft(&on).cloned().unwrap_or(on);
+        self.comment = Some(ui::handoff::CommentEditor::new(comment));
+    }
+
+    /// Comment on the selected file.
+    pub fn comment_file(&mut self) {
         if let Some(path) = self.selected_file().map(|f| f.path.clone()) {
-            let text = self.handoff.draft(&path).unwrap_or_default().to_owned();
-            self.comment = Some(ui::handoff::CommentEditor::new(path, text));
+            self.edit_comment(Comment { path, ..Default::default() });
         }
     }
 
-    pub fn save_comment(&mut self, path: &str, text: &str) {
-        if let Err(e) = self.handoff.set_draft(path, text) {
+    /// Comment on lines `start..=end` of one side of the diff on screen. A single line where
+    /// a draft ends opens that draft.
+    pub fn comment_lines(&mut self, old: bool, start: u32, end: u32) {
+        let Some(loaded) = &self.loaded else { return };
+        let path = loaded.key.path.clone();
+        let code = loaded.diff.side_text(old, start, end);
+        let ends_here = |c: &&Comment| {
+            c.path == path && c.lines.as_ref().is_some_and(|l| l.end == end && l.covers(old, end, &code))
+        };
+        let there = (start == end).then(|| self.handoff.drafts.iter().find(ends_here).cloned()).flatten();
+        self.edit_comment(there.unwrap_or(Comment {
+            path,
+            lines: Some(Lines { old, start, end, code }),
+            ..Default::default()
+        }));
+    }
+
+    /// Edit a draft from the list, with its file on screen.
+    pub fn open_draft(&mut self, draft: Comment) {
+        if self.visible_files().iter().any(|f| f.path == draft.path) {
+            self.select(draft.path.clone());
+        }
+        self.edit_comment(draft);
+    }
+
+    pub fn save_comment(&mut self, comment: Comment) {
+        if let Err(e) = self.handoff.set_draft(comment) {
             self.error = Some(e);
+        }
+    }
+
+    /// Keep comments on the lines they were written for when a file changes. Only the All
+    /// scope has the line numbers the agent sees.
+    fn follow_lines(&mut self, loaded: &LoadedDiff) {
+        let partial = diff::has_both_sides(&loaded.diff) && loaded.diff.source.is_empty();
+        if loaded.key.scope != Scope::All || partial {
+            return;
+        }
+        if let Err(e) = self.handoff.follow(&loaded.key.path, &loaded.diff) {
+            self.error = Some(e);
+        }
+        if let Some(editor) = &mut self.comment
+            && editor.comment.path == loaded.key.path
+            && let Some(lines) = &mut editor.comment.lines
+        {
+            lines.follow(&loaded.diff);
         }
     }
 
@@ -378,7 +430,7 @@ impl App {
     /// reviewed again once the user has seen what the agent did about them.
     pub fn send_comments(&mut self) {
         let files = self.snapshot.iter().flat_map(|s| &s.files);
-        for f in files.filter(|f| self.handoff.draft(&f.path).is_some()) {
+        for f in files.filter(|f| self.handoff.drafts.iter().any(|c| c.path == f.path)) {
             if self.reviews.is_reviewed(f) {
                 self.reviews.set(f, false);
             }
@@ -581,6 +633,10 @@ impl App {
             if i.consume_key(Modifiers::CTRL, Key::P) {
                 actions.push("prev-file");
             }
+            // Before the plain keys, which ignore Shift.
+            if i.consume_key(Modifiers::SHIFT, Key::C) {
+                actions.push("comment-all");
+            }
             for (key, action) in [
                 (Key::J, "scroll-down"),
                 (Key::ArrowDown, "scroll-down"),
@@ -619,7 +675,8 @@ impl App {
                         self.toggle_reviewed(&path);
                     }
                 }
-                "comment" => self.edit_comment(),
+                "comment" => self.comment_file(),
+                "comment-all" => self.edit_comment(Comment::default()),
                 "toggle-view" => {
                     self.view = match self.view {
                         ViewMode::Unified => ViewMode::Split,

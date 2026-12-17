@@ -67,6 +67,7 @@ cargo run --release                    # no path: reopens the last repository, o
 | `h` / `l` (or `←` / `→`) | Scroll the diff left / right |
 | `r` | Mark the file as reviewed (and jump to the next one to review) |
 | `c` | Comment on the file, to request changes from a coding agent |
+| `Shift+C` | Comment on the whole change |
 | `v` | Toggle unified / side-by-side view |
 | `⌘P` | Filter files (`Esc` leaves the filter) |
 | `⌘R` | Refresh |
@@ -92,9 +93,10 @@ From then on, when an agent finishes its changes:
 
 1. It opens the repository in AfterSight (in the app already running, if there is one) and
    waits. A bar in the window says so, with a summary of what it did.
-2. You review. `r` marks a file as reviewed; `c` writes a comment on it, and **Send comments**
-   gives them to the agent, which makes the changes and asks again. Files it touches go back
-   to *to review*.
+2. You review. `r` marks a file as reviewed. To request changes, click the `+` next to a line
+   (drag over the line numbers for several), or comment on the file (`c`) or on the whole
+   change (`Shift+C`). **Send comments** gives them all to the agent, with the code they are
+   on; it makes the changes and asks again. Files it touches go back to *to review*.
 3. When everything is reviewed, the agent is told, and suggests committing and pushing.
    The window closes by itself.
 

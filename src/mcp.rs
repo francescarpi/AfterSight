@@ -230,7 +230,7 @@ mod tests {
 
     use super::*;
     use crate::git;
-    use crate::handoff::Handoff;
+    use crate::handoff::{Comment, Handoff};
     use crate::review::Reviews;
     use crate::testutil::TempRepo;
 
@@ -297,7 +297,7 @@ mod tests {
         let wait = json!({ "path": repo.path(), "timeout_seconds": 0 });
         assert!(c.call("wait_for_review", wait.clone()).contains("call wait_for_review again"));
 
-        window.set_draft("a.txt", "Use c").unwrap();
+        window.set_draft(Comment { path: "a.txt".into(), text: "Use c".into(), lines: None }).unwrap();
         window.send().unwrap();
         assert!(c.call("review_status", path.clone()).contains("call wait_for_review"), "status does not consume them");
         assert!(c.call("wait_for_review", wait.clone()).contains("Use c"));

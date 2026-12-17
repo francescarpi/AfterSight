@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::diff::FileDiff;
 use crate::git;
 use crate::review::{self, Reviews};
 
@@ -28,19 +29,96 @@ const RENEW: Duration = Duration::from_secs(10);
 const REQUEST_TTL: Duration = Duration::from_secs(60);
 /// Failed looks in a row (git busy, for example) before giving up.
 const MAX_ERRORS: u32 = 5;
+/// Lines of code quoted to the agent with a comment.
+const MAX_QUOTE: usize = 20;
 
+/// Lines of one side of a diff, with their text: the numbers alone say nothing once the
+/// file changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    /// Deleted lines, numbered as in the old version of the file.
+    pub old: bool,
+    pub start: u32,
+    pub end: u32,
+    pub code: String,
+}
+
+impl Lines {
+    /// Line `no` (with this text) is one of them.
+    pub fn covers(&self, old: bool, no: u32, text: &str) -> bool {
+        self.old == old
+            && (self.start..=self.end).contains(&no)
+            && self.code.split('\n').nth((no - self.start) as usize) == Some(text)
+    }
+
+    /// Follow the code to where it is now in `diff`, if it moved. True if it did.
+    pub fn follow(&mut self, diff: &FileDiff) -> bool {
+        match diff.find_lines(self.old, self.start, &self.code) {
+            Some(start) if start != self.start => {
+                self.end = start + (self.end - self.start);
+                self.start = start;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A comment on the whole change (no path), on a file, or on some of its lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Comment {
     pub path: String,
+    pub lines: Option<Lines>,
     pub text: String,
+}
+
+impl Comment {
+    /// Both are on the same thing, whatever they say.
+    pub fn same_place(&self, other: &Comment) -> bool {
+        let key = |c: &Comment| c.lines.as_ref().map(|l| (l.old, l.start, l.end));
+        self.path == other.path && key(self) == key(other)
+    }
+
+    /// What it is on: "src/a.rs, lines 3-5".
+    pub fn place(&self) -> String {
+        let path = if self.path.is_empty() { "The whole change" } else { &self.path };
+        let Some(l) = &self.lines else { return path.to_owned() };
+        let kind = if l.old { "deleted line" } else { "line" };
+        if l.start == l.end {
+            format!("{path}, {kind} {}", l.start)
+        } else {
+            format!("{path}, {kind}s {}-{}", l.start, l.end)
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut v = json!({ "path": self.path, "text": self.text });
+        if let Some(l) = &self.lines {
+            v["lines"] = json!({ "old": l.old, "start": l.start, "end": l.end, "code": l.code });
+        }
+        v
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        let text = |v: &Value, key: &str| v[key].as_str().map(str::to_owned);
+        let number = |v: &Value, key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
+        let lines = match &v["lines"] {
+            Value::Null => None,
+            l => {
+                let (start, end) = (number(l, "start")?, number(l, "end")?);
+                (start <= end).then_some(())?;
+                Some(Lines { old: l["old"] == true, start, end, code: text(l, "code")? })
+            }
+        };
+        Some(Comment { path: text(v, "path")?, lines, text: text(v, "text")? })
+    }
 }
 
 // ---------- files ----------
 
 fn read_comments(file: &Path) -> Vec<Comment> {
     let Some(Value::Array(items)) = read_json(file) else { return Vec::new() };
-    let text = |v: &Value, key: &str| v[key].as_str().map(str::to_owned);
-    items.iter().filter_map(|v| Some(Comment { path: text(v, "path")?, text: text(v, "text")? })).collect()
+    items.iter().filter_map(Comment::from_json).collect()
 }
 
 /// Write the comments, or remove the file if there are none.
@@ -48,7 +126,7 @@ fn write_comments(file: &Path, comments: &[Comment]) -> Result<(), String> {
     if comments.is_empty() {
         return remove(file);
     }
-    write_json(file, &comments.iter().map(|c| json!({ "path": c.path, "text": c.text })).collect())
+    write_json(file, &comments.iter().map(Comment::to_json).collect())
 }
 
 fn read_json(file: &Path) -> Option<Value> {
@@ -81,7 +159,7 @@ pub struct Handoff {
     dir: Option<PathBuf>,
     /// An agent is waiting for the review: its summary of the changes (may be empty).
     pub request: Option<String>,
-    /// Comments not sent yet, at most one per file.
+    /// Comments not sent yet, at most one on the same place.
     pub drafts: Vec<Comment>,
     /// Comments sent that no agent has picked up yet.
     pub undelivered: usize,
@@ -115,20 +193,31 @@ impl Handoff {
         self.approved = dir.join("approved.json").exists();
     }
 
-    pub fn draft(&self, path: &str) -> Option<&str> {
-        self.drafts.iter().find(|c| c.path == path).map(|c| c.text.as_str())
+    /// The draft on the same place as `comment`.
+    pub fn draft(&self, comment: &Comment) -> Option<&Comment> {
+        self.drafts.iter().find(|c| c.same_place(comment))
     }
 
-    /// Keep `text` as the draft for `path`; an empty text removes it.
-    pub fn set_draft(&mut self, path: &str, text: &str) -> Result<(), String> {
-        let text = text.trim();
-        match self.drafts.iter().position(|c| c.path == path) {
-            Some(i) if text.is_empty() => drop(self.drafts.remove(i)),
-            Some(i) => self.drafts[i].text = text.to_owned(),
-            None if text.is_empty() => return Ok(()),
-            None => self.drafts.push(Comment { path: path.to_owned(), text: text.to_owned() }),
+    /// Keep `comment` as a draft, instead of the one on the same place if there is one; with
+    /// an empty text, just remove that one.
+    pub fn set_draft(&mut self, mut comment: Comment) -> Result<(), String> {
+        comment.text = comment.text.trim().to_owned();
+        match self.drafts.iter().position(|c| c.same_place(&comment)) {
+            Some(i) if comment.text.is_empty() => drop(self.drafts.remove(i)),
+            Some(i) => self.drafts[i] = comment,
+            None if comment.text.is_empty() => return Ok(()),
+            None => self.drafts.push(comment),
         }
         self.save_drafts()
+    }
+
+    /// The diff of `path` was read again: keep its drafts on the lines they were written for.
+    pub fn follow(&mut self, path: &str, diff: &FileDiff) -> Result<(), String> {
+        let mut moved = false;
+        for l in self.drafts.iter_mut().filter(|c| c.path == path).filter_map(|c| c.lines.as_mut()) {
+            moved |= l.follow(diff);
+        }
+        if moved { self.save_drafts() } else { Ok(()) }
     }
 
     fn save_drafts(&self) -> Result<(), String> {
@@ -200,10 +289,24 @@ impl Status {
                 list(&self.files)
             ),
             Outcome::ChangesRequested => {
-                let comments: String =
-                    self.feedback.iter().map(|c| format!("## {}\n{}\n\n", c.path, c.text)).collect();
+                let mut sorted: Vec<&Comment> = self.feedback.iter().collect();
+                sorted.sort_by_key(|c| (&c.path, c.lines.as_ref().map(|l| l.start)));
+                let mut comments = String::new();
+                for c in sorted {
+                    comments += &format!("## {}\n", c.place());
+                    if let Some(l) = &c.lines {
+                        comments.extend(l.code.split('\n').take(MAX_QUOTE).map(|line| format!("> {line}\n")));
+                        if l.code.split('\n').count() > MAX_QUOTE {
+                            comments += "> …\n";
+                        }
+                        comments.push('\n');
+                    }
+                    comments += &format!("{}\n\n", c.text);
+                }
+                let quoted = self.feedback.iter().any(|c| c.lines.is_some());
+                let note = if quoted { "Quoted code is what the comment is on; go by it if line numbers have moved.\n" } else { "" };
                 format!(
-                    "The user reviewed the changes in AfterSight and has comments:\n\n{comments}\
+                    "The user reviewed the changes in AfterSight and has comments:\n\n{comments}{note}\
                      Address them, then ask for a review again. Do not commit yet."
                 )
             }
@@ -365,6 +468,10 @@ mod tests {
         Handoff::load(Some(review.git_dir.clone()))
     }
 
+    fn on_file(path: &str, text: &str) -> Comment {
+        Comment { path: path.into(), text: text.into(), lines: None }
+    }
+
     #[test]
     fn approved_only_for_the_reviewed_content() {
         let (repo, review) = repo();
@@ -389,11 +496,11 @@ mod tests {
     fn comments_reach_the_agent_once() {
         let (_repo, review) = repo();
         let mut w = window(&review);
-        w.set_draft("a.txt", " rename this ").unwrap();
+        w.set_draft(on_file("a.txt", " rename this ")).unwrap();
         mark(&review, &["a.txt", "b.txt"]);
         // Everything is reviewed, but there is a comment still to send.
         assert_eq!(review.status().unwrap().outcome(), Outcome::Pending);
-        assert_eq!(window(&review).draft("a.txt"), Some("rename this"), "drafts survive a restart");
+        assert_eq!(window(&review).drafts, [on_file("a.txt", "rename this")], "drafts survive a restart");
 
         w.send().unwrap();
         let status = review.status().unwrap();
@@ -401,11 +508,11 @@ mod tests {
         assert!(status.message().contains("## a.txt\nrename this"));
 
         // One more sent while the first is being delivered is not lost.
-        w.set_draft("b.txt", "and this").unwrap();
+        w.set_draft(on_file("b.txt", "and this")).unwrap();
         w.send().unwrap();
         review.delivered(&status);
         let next = review.status().unwrap();
-        assert_eq!(next.feedback, [Comment { path: "b.txt".into(), text: "and this".into() }]);
+        assert_eq!(next.feedback, [on_file("b.txt", "and this")]);
         review.delivered(&next);
         w.poll();
         assert_eq!(w.undelivered, 0);
@@ -415,8 +522,8 @@ mod tests {
     fn empty_draft_is_removed() {
         let (_repo, review) = repo();
         let mut w = window(&review);
-        w.set_draft("a.txt", "x").unwrap();
-        w.set_draft("a.txt", "  ").unwrap();
+        w.set_draft(on_file("a.txt", "x")).unwrap();
+        w.set_draft(on_file("a.txt", "  ")).unwrap();
         assert!(w.drafts.is_empty());
         assert_eq!(review.status().unwrap().drafts, 0);
     }
@@ -451,5 +558,34 @@ mod tests {
         let file = std::fs::File::options().write(true).open(review.file("request.json")).unwrap();
         file.set_modified(std::time::SystemTime::now() - REQUEST_TTL * 2).unwrap();
         assert_eq!(window(&review).request, None);
+    }
+
+    #[test]
+    fn several_comments_per_file_and_a_general_one() {
+        let (_repo, review) = repo();
+        let mut w = window(&review);
+        let on_lines = |old, start, end, code: &str, text: &str| Comment {
+            lines: Some(Lines { old, start, end, code: code.into() }),
+            ..on_file("a.txt", text)
+        };
+        w.set_draft(on_lines(false, 3, 4, "x\ny", "two lines")).unwrap();
+        w.set_draft(on_lines(true, 3, 3, "gone", "why")).unwrap();
+        w.set_draft(on_file("a.txt", "the file")).unwrap();
+        w.set_draft(on_file("", "add tests")).unwrap();
+        w.set_draft(on_lines(true, 3, 3, "gone", "why?")).unwrap();
+        assert_eq!(w.drafts.len(), 4, "the last one replaces the one on the same line");
+        assert_eq!(window(&review).drafts, w.drafts, "drafts survive a restart");
+
+        w.send().unwrap();
+        let message = review.status().unwrap().message();
+        for part in [
+            "## The whole change\nadd tests\n",
+            "## a.txt\nthe file\n",
+            "## a.txt, lines 3-4\n> x\n> y\n\ntwo lines\n",
+            "## a.txt, deleted line 3\n> gone\n\nwhy?\n",
+        ] {
+            assert!(message.contains(part), "{part:?} not in:\n{message}");
+        }
+        assert!(message.find("whole change") < message.find("the file"));
     }
 }

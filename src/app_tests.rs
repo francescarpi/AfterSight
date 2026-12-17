@@ -9,7 +9,7 @@ use crate::app::{App, Shared, ViewMode};
 use crate::diff::{Expand, Row};
 use crate::fonts::Fonts;
 use crate::git::Scope;
-use crate::handoff::{Outcome, Review};
+use crate::handoff::{Comment, Outcome, Review};
 use crate::settings::Settings;
 use crate::testutil::{TempRepo, numbered, numbered_with};
 use crate::theme;
@@ -51,6 +51,26 @@ impl Harness {
     /// One frame in which `key` is pressed (no modifiers).
     fn press(&mut self, key: egui::Key) {
         self.press_with(key, egui::Modifiers::NONE);
+    }
+
+    fn events(&mut self, events: Vec<egui::Event>) {
+        let (app, shared) = (&mut self.app, &mut self.shared);
+        self.ctx.run_ui(RawInput { events, ..Self::input() }, |ui| app.frame(ui, shared)).drop_without_applying_deltas();
+    }
+
+    /// Press the mouse at `from` and release it at `to`.
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.events(vec![egui::Event::PointerMoved(from)]);
+        self.events(vec![button(from, true)]);
+        self.events(vec![egui::Event::PointerMoved(to)]);
+        self.events(vec![button(to, false)]);
+        self.frame();
     }
 
     /// One frame in which `text` is typed.
@@ -252,7 +272,7 @@ fn commenting_and_approving_for_an_agent() {
     h.press(egui::Key::R);
     h.press_with(egui::Key::Enter, egui::Modifiers::COMMAND);
     assert!(h.app.comment.is_none());
-    assert_eq!(h.app.handoff.draft("two.txt"), Some("not ninetyr"));
+    assert_eq!(h.app.handoff.drafts[0].text, "not ninetyr");
 
     // Reviewing everything does not approve while the comment is there.
     for path in h.paths() {
@@ -289,7 +309,7 @@ fn closes_once_the_agent_knows_everything_is_reviewed() {
     let status = review.wait(None, || false, |_| {}).unwrap();
     assert_eq!(status.outcome(), Outcome::Approved);
     review.delivered(&status);
-    h.app.comment = Some(crate::ui::handoff::CommentEditor::new("one.txt".into(), String::new()));
+    h.app.comment = Some(crate::ui::handoff::CommentEditor::new(Comment::default()));
     h.app.refresh();
     h.settle("the approval", |app| app.handoff.approved);
     assert!(!h.app.finished, "a comment is being written");
@@ -303,4 +323,56 @@ fn closes_once_the_agent_knows_everything_is_reviewed() {
     h.app.open(&root);
     h.settle("the repository again", |app| app.snapshot.is_some());
     assert!(!h.app.finished);
+}
+
+#[test]
+fn commenting_on_lines() {
+    for view in [ViewMode::Unified, ViewMode::Split] {
+        let mut h = Harness::open(sample_repo());
+        h.app.view = view;
+        // With an agent waiting its bar is there from the start, so the rows do not move.
+        Review::of(h._repo.path()).unwrap().request(None).unwrap();
+        h.app.refresh();
+        h.settle("the request", |app| app.handoff.request.is_some());
+        h.show("one.txt");
+        // Find the first line, clicking down the line numbers.
+        let x = 320.0;
+        let y = (100..300)
+            .step_by(8)
+            .map(|y| y as f32)
+            .find(|&y| {
+                h.drag(Pos2::new(x, y), Pos2::new(x, y));
+                h.app.comment.is_some()
+            })
+            .expect("a line to click");
+        let lines = h.app.comment.take().unwrap().comment.lines.unwrap();
+        assert_eq!((lines.old, lines.start, lines.end, lines.code.as_str()), (false, 1, 1, "line 1"));
+
+        // Dragging takes several; the file is then commented, not just the line.
+        h.drag(Pos2::new(x, y + theme::row_h()), Pos2::new(x, y));
+        h.frame();
+        h.type_text("merge these");
+        h.press_with(egui::Key::Enter, egui::Modifiers::COMMAND);
+        let draft = h.app.handoff.drafts[0].clone();
+        assert_eq!(draft.place(), "one.txt, lines 1-2");
+        assert_eq!(draft.text, "merge these");
+
+        // Clicking where it ends edits it instead of starting another.
+        let end = Pos2::new(x, y + theme::row_h());
+        h.drag(end, end);
+        assert_eq!(h.app.comment.take().unwrap().comment, draft);
+
+        // It follows its lines when the file changes, and lets go when they are gone.
+        h._repo.write("one.txt", &format!("new\n{}", numbered_with(3, &[(3, "three")])));
+        h.app.refresh();
+        h.settle("the moved comment", |app| app.handoff.drafts[0].place() == "one.txt, lines 2-3");
+        h._repo.write("one.txt", "nothing\n");
+        h.app.refresh();
+        h.settle("the new diff", |app| app.loaded.as_ref().is_some_and(|l| l.diff.side_text(false, 1, 1) == "nothing"));
+        assert_eq!(h.app.handoff.drafts.len(), 1);
+
+        // Shift+C comments on everything.
+        h.press_with(egui::Key::C, egui::Modifiers::SHIFT);
+        assert_eq!(h.app.comment.take().unwrap().comment, Comment::default());
+    }
 }

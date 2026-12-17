@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use crate::app::{App, ScrollInfo, ViewMode};
 use crate::diff::{EXPAND_STEP, Expand, FileDiff, Line, LineKind, Row};
+use crate::handoff::{Comment, Lines};
 use crate::icons::{self, Icon};
 use crate::theme::{self, *};
 use crate::widgets;
@@ -19,6 +20,83 @@ fn num_w() -> f32 {
 
 fn sign_w() -> f32 {
     (18.0 * theme::code_px() / theme::DEFAULT_CODE_PX).round()
+}
+
+/// Lines being picked by dragging over their numbers, on one side of the diff.
+pub struct LineDrag {
+    path: String,
+    old: bool,
+    from: u32,
+    to: u32,
+}
+
+/// What the rows need to take comments on their lines.
+struct LineComments {
+    path: String,
+    /// Drafts on lines of this file: the lines and the text.
+    drafts: Vec<(Lines, String)>,
+    drag: Option<LineDrag>,
+    /// Lines to comment on, picked in this frame: old side, first, last.
+    picked: Option<(bool, u32, u32)>,
+}
+
+impl LineComments {
+    /// The comment controls of one line, over its row (or half row) `rect`: pressing its
+    /// numbers, `nums` wide, comments on it, and dragging takes more lines.
+    fn line(&mut self, ui: &Ui, rect: Rect, nums: f32, line: &Line, new_no: Option<u32>, salt: &str) {
+        // Unchanged lines count as the new side in both halves: those are the numbers the
+        // agent sees.
+        let old = line.kind == LineKind::Del;
+        let Some(no) = (if old { line.old_no } else { new_no }) else { return };
+        let gutter = Rect::from_min_size(rect.min, vec2(nums + sign_w(), rect.height()));
+        let resp = ui
+            .interact(gutter, ui.scope_id().with(("comment", salt, old, no)), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let (down, pointer) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
+        if down && self.drag.is_none() && resp.is_pointer_button_down_on() {
+            self.drag = Some(LineDrag { path: self.path.clone(), old, from: no, to: no });
+        }
+        if resp.clicked() {
+            self.picked = Some((old, no, no));
+        }
+        let mut dragging = false;
+        if let Some(d) = self.drag.as_mut().filter(|d| d.old == old) {
+            if down && pointer.is_some_and(|p| rect.y_range().contains(p.y)) {
+                d.to = no;
+            }
+            dragging = (d.from.min(d.to)..=d.from.max(d.to)).contains(&no);
+        }
+
+        let painter = ui.painter();
+        let draft = self.drafts.iter().find(|(l, _)| l.covers(old, no, &line.text));
+        if dragging || draft.is_some() {
+            painter.rect_filled(rect, CornerRadius::ZERO, pal().accent.gamma_multiply(if dragging { 0.22 } else { 0.10 }));
+        }
+        let button = Rect::from_center_size(pos2(gutter.right() - sign_w() / 2.0, rect.center().y), vec2(17.0, 17.0));
+        let badge = || painter.rect_filled(button, CornerRadius::same(5), pal().accent);
+        // A range may end on a line where another one is still open.
+        let ends = self.drafts.iter().find(|(l, _)| l.end == no && l.covers(old, no, &line.text));
+        if let Some((_, text)) = ends {
+            badge();
+            icons::paint(painter, button.shrink(3.0), Icon::Comment, pal().on_accent);
+            resp.on_hover_text(text);
+        } else if self.drag.is_none() && ui.rect_contains_pointer(rect) {
+            badge();
+            let (c, stroke) = (button.center(), Stroke::new(1.5, pal().on_accent));
+            painter.line_segment([c - vec2(4.0, 0.0), c + vec2(4.0, 0.0)], stroke);
+            painter.line_segment([c - vec2(0.0, 4.0), c + vec2(0.0, 4.0)], stroke);
+        }
+    }
+
+    /// After all the rows: the lines picked, if the mouse was released.
+    fn finish(&mut self, ui: &Ui) -> Option<(bool, u32, u32)> {
+        if !ui.input(|i| i.pointer.primary_down())
+            && let Some(d) = self.drag.take()
+        {
+            return Some((d.old, d.from.min(d.to), d.from.max(d.to)));
+        }
+        self.picked
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
@@ -69,6 +147,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let loaded = app.loaded.as_ref().expect("checked above");
     let rows = &layout.rows;
     let mut expand = None;
+    let path = loaded.key.path.clone();
+    let mut comments = LineComments {
+        drafts: (app.handoff.drafts.iter().filter(|c| c.path == path))
+            .filter_map(|c| Some((c.lines.clone()?, c.text.clone())))
+            .collect(),
+        drag: app.line_drag.take().filter(|d| d.path == path),
+        picked: None,
+        path,
+    };
     let char_w = ui.painter().layout_no_wrap("0".into(), theme::code(12.5), pal().text).size().x;
 
     let mut area = egui::ScrollArea::both().id_salt(("diff", split)).auto_shrink(false);
@@ -113,6 +200,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 Row::Line(h, l) => {
                     let line = &loaded.diff.hunks[h].lines[l];
                     unified_line(painter, rect, line, line.old_no, line.new_no);
+                    comments.line(ui, rect, num_w() * 2.0, line, line.new_no, "");
                 }
                 Row::Source { old, new } => {
                     let line = &loaded.diff.source[new as usize - 1];
@@ -121,8 +209,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         split_side(painter, left, Some((line, Some(old))), scroll_x);
                         split_side(painter, right, Some((line, Some(new))), scroll_x);
                         painter.vline(mid, visible.y_range(), Stroke::new(1.0, pal().border));
+                        comments.line(ui, left, num_w(), line, Some(new), "left");
+                        comments.line(ui, right, num_w(), line, Some(new), "right");
                     } else {
                         unified_line(painter, rect, line, Some(old), Some(new));
+                        comments.line(ui, rect, num_w() * 2.0, line, Some(new), "");
                     }
                 }
                 Row::Pair(old, new) => {
@@ -136,10 +227,20 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     split_side(painter, left, side(old, true), scroll_x);
                     split_side(painter, right, side(new, false), scroll_x);
                     painter.vline(mid, visible.y_range(), Stroke::new(1.0, pal().border));
+                    for (half, i, salt) in [(left, old, "left"), (right, new, "right")] {
+                        if let Some(line) = i.map(|i| loaded.diff.line(i)) {
+                            comments.line(ui, half, num_w(), line, line.new_no, salt);
+                        }
+                    }
                 }
             }
         }
     });
+    let picked = comments.finish(ui);
+    app.line_drag = comments.drag;
+    if let Some((old, start, end)) = picked {
+        app.comment_lines(old, start, end);
+    }
     if let Some((g, how)) = expand {
         app.expand_fold(g, how);
     }
@@ -171,7 +272,8 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                 if widgets::icon_button(ui, Icon::Copy, "Copy path", true).clicked() {
                     ui.ctx().copy_text(file.path.clone());
                 }
-                let draft = app.handoff.draft(&file.path).map(str::to_owned);
+                let on_file = Comment { path: file.path.clone(), ..Default::default() };
+                let draft = app.handoff.draft(&on_file).map(|c| c.text.clone());
                 let tip = draft.as_deref().unwrap_or("Request changes in this file (c)");
                 let comment = widgets::icon_button(ui, Icon::Comment, tip, true);
                 if draft.is_some() {
@@ -179,7 +281,7 @@ fn file_header(app: &mut App, ui: &mut Ui) {
                     ui.painter().circle_filled(comment.rect.right_top() + vec2(-3.0, 3.0), 4.0, pal().accent);
                 }
                 if comment.clicked() {
-                    app.edit_comment();
+                    app.edit_comment(on_file);
                 }
                 ui.add_space(16.0);
 

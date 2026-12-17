@@ -89,6 +89,33 @@ impl FileDiff {
         &self.hunks[h].lines[l]
     }
 
+    /// The known lines of one side, with their numbers: the whole file on the new side once
+    /// `source` has loaded, and otherwise what the hunks show.
+    fn side(&self, old: bool) -> Vec<(u32, &str)> {
+        if !old && !self.source.is_empty() {
+            return (1..).zip(self.source.iter().map(|l| l.text.as_str())).collect();
+        }
+        let no = |l: &Line| if old { l.old_no } else { l.new_no };
+        self.hunks.iter().flat_map(|h| &h.lines).filter_map(|l| Some((no(l)?, l.text.as_str()))).collect()
+    }
+
+    /// Text of lines `start..=end` of one side.
+    pub fn side_text(&self, old: bool, start: u32, end: u32) -> String {
+        let lines: Vec<&str> =
+            self.side(old).into_iter().filter(|(n, _)| (start..=end).contains(n)).map(|(_, t)| t).collect();
+        lines.join("\n")
+    }
+
+    /// Where `code` is on one side: the line it starts at, the nearest to `near`.
+    pub fn find_lines(&self, old: bool, near: u32, code: &str) -> Option<u32> {
+        let code: Vec<&str> = code.split('\n').collect();
+        let side = self.side(old);
+        side.windows(code.len())
+            .filter(|w| w[w.len() - 1].0 - w[0].0 == code.len() as u32 - 1 && w.iter().map(|(_, t)| t).eq(&code))
+            .map(|w| w[0].0)
+            .min_by_key(|n| n.abs_diff(near))
+    }
+
     pub fn line_count(&self) -> usize {
         self.hunks.iter().map(|h| h.lines.len()).sum()
     }
@@ -481,5 +508,19 @@ mod tests {
         let d = parse("diff --git a/x b/x\nBinary files a/x and b/x differ\n");
         assert!(d.binary);
         assert!(d.hunks.is_empty());
+    }
+
+    #[test]
+    fn finds_lines_by_their_text() {
+        let d = parse(SAMPLE);
+        assert_eq!(d.side_text(true, 11, 12), "    diff: String,\n    error: Option<String>,");
+        assert_eq!(d.side_text(false, 11, 12), "    diff: Vec<DiffLine>,\n    filter: String,");
+        // Written when it was on line 40.
+        assert_eq!(d.find_lines(false, 40, "    filter: String,\n    error: Option<String>,"), Some(12));
+        assert_eq!(d.find_lines(true, 11, "    filter: String,"), None);
+
+        let d = parse("@@ -0,0 +1,5 @@\n+a\n+}\n+b\n+c\n+}\n");
+        assert_eq!(d.find_lines(false, 2, "}"), Some(2));
+        assert_eq!(d.find_lines(false, 4, "}"), Some(5));
     }
 }

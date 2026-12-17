@@ -143,7 +143,7 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `n/p` (or `Ctrl+N/P`) file, `j/k` (or
-  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `c` comment, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
+  up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `c` comment on the file, `Shift+C` on the whole change, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
   `Ctrl+N/P` is the real Control key on every platform.
 
 ### Settings (⌘, or the gear button)
@@ -196,6 +196,14 @@ scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--universal,
 - "Approved" = every file in the All scope reviewed, no unsent drafts, no undelivered comments.
   Sending comments puts their files back to pending. Comments are removed only after the reply
   has been written, so an agent that dies does not lose them.
+- **Comments** are on lines, on a file or on the whole change (empty path), one per place
+  (`Comment::same_place`). Line comments are made in the diff's gutter (`LineComments` in
+  `diff_view.rs`): the `+` of a line, or a drag over the numbers, on one side of the diff;
+  unchanged lines count as the new side. They keep the text of their lines, which is quoted to
+  the agent and used to move them when the file changes (`Lines::follow`, only with the All
+  scope's diff: its numbers are the ones the agent sees). A comment whose code is gone has no
+  mark in the diff, only its entry in the bar's "Show" list; it must stay reachable, because
+  drafts hold back the approval. A comment on the whole change sends no file back to pending.
 - **The window closes by itself** (the last one quits the app) once the agent has been told
   "approved", which writes `approved.json`; it does not wait for the commit. Never while a
   comment is being written. A new request, or opening the repository again, drops the file. The

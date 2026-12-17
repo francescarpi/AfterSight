@@ -1,6 +1,6 @@
 //! Drawing: top bar, status bar, and the layout that holds sidebar and diff.
 
-mod diff_view;
+pub mod diff_view;
 pub mod handoff;
 pub mod settings;
 mod sidebar;
