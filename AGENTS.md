@@ -47,7 +47,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 |---|---|
 | `src/main.rs` | Startup: runs a command, hands over to the running app, or starts eframe. |
 | `src/cli.rs` | Command line: arguments, `wait`, `status`, `tui`, starting the app for an agent. |
-| `src/tui/` | Terminal version (`aftersight tui`) with ratatui: `mod.rs` (event loop, keys, mouse), `draw.rs` (drawing), `tests.rs` (drawn into a `TestBackend`). |
+| `src/tui/` | Terminal version (`aftersight tui`) with ratatui: `mod.rs` (event loop, keys, mouse, line cursor), `draw.rs` (drawing, comment panels), `editor.rs` (the comment's text box; has tests), `tests.rs` (drawn into a `TestBackend`). |
 | `src/handoff.rs` | The conversation with a waiting agent: request, comments, outcome, the wait loop. Has tests. |
 | `src/ipc.rs` | Local socket to the running app ("show this repository"). Has tests. |
 | `src/mcp.rs` | MCP server over stdio (`aftersight mcp`). Has tests. |
@@ -302,8 +302,20 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   screen is painted with. The diff's colors come from each line's highlighted `LayoutJob`.
 - Not a second process of the app: no socket, no updates, no windows. Review marks and
   comments live in `<git dir>/aftersight/`, so the app, the terminal and the agents share them.
-- Done so far: file list (TO REVIEW / REVIEWED), unified diff, scopes, marks, keys and mouse.
-  Still to do: side by side (`v`), folds, the filter, comments and the agent bar.
+- **Comments** go through the same `App` calls as in the window (`comment_file`, `comment_lines`,
+  `edit_comment`, `open_draft`, `save_comment`), so hand-over and closing work the same. A
+  **line cursor** replaces the window's drag over the numbers: `j`/`k` move it (the view follows
+  it, and it stays in sight when the view scrolls), `V` anchors a range and `c` comments on it,
+  on the side of its first line (lines of the other side are left out); a mouse drag does the
+  same. Without a range, `c` comments on the file. The cursor never sits on the blank rows
+  around the diff.
+- The comment being written is `App::comment` plus the terminal's own `editor::TextBox` (word
+  wrap, cursor, paste); any way of closing it keeps it as a draft, quitting too. It takes every
+  key but `Esc` / `Ctrl+S` / `Ctrl+C`, which close it.
+- When `App::finished` is set (the agent knows how it ended) the terminal quits by itself, like
+  the window closes.
+- Done so far: file list (TO REVIEW / REVIEWED), unified diff, scopes, marks, keys and mouse,
+  comments and the agent bar. Still to do: side by side (`v`), folds, the filter.
 
 ### Packaging
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,

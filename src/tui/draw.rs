@@ -1,5 +1,5 @@
-//! Drawing of the terminal version: top bar, file list, diff and status bar, with the colors of
-//! the app's theme.
+//! Drawing of the terminal version: top bar, agent bar, file list, diff, status bar and the
+//! comment panels, with the colors of the app's theme.
 
 use std::time::Duration;
 
@@ -8,15 +8,20 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use super::Tui;
 use crate::diff::{self, LineKind, Row};
 use crate::git::{FileEntry, Scope};
+use crate::handoff::Lines;
 use crate::theme::{self, pal};
 
 /// The selected diff shows "Loading…" only after this long, to avoid flicker.
 const LOADING_AFTER: Duration = Duration::from_millis(150);
+/// Lines of code quoted in the comment panel.
+const MAX_QUOTE: usize = 8;
+/// Rows of the comment's text box.
+const TEXT_ROWS: usize = 6;
 
 /// A theme color for the terminal; translucent ones are blended over the background.
 fn c(color: Color32) -> Color {
@@ -37,9 +42,18 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
     let p = pal();
     let area = f.area();
     f.render_widget(Block::new().style(Style::new().bg(c(p.bg)).fg(c(p.text))), area);
-    let [top, body, status] =
-        Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    let bar = crate::ui::handoff::bar_text(&tui.app);
+    let [top, agent, body, status] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(bar.is_some().into()),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
     top_bar(tui, f, top);
+    if let Some((title, detail)) = bar {
+        agent_bar(tui, f, agent, title, detail);
+    }
     let side_w = (body.width / 4).clamp(24, 48).min(body.width / 2);
     let [side, sep, main] =
         Layout::horizontal([Constraint::Length(side_w), Constraint::Length(1), Constraint::Fill(1)]).areas(body);
@@ -48,6 +62,31 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
     sidebar(tui, f, side);
     diff_pane(tui, f, main);
     status_bar(tui, f, status);
+    if tui.app.comment.is_some() {
+        comment_panel(tui, f, area);
+    } else if let Some(i) = tui.list {
+        drafts_panel(tui, f, area, i);
+    }
+}
+
+/// An agent is waiting, or there are comments for one.
+fn agent_bar(tui: &Tui, f: &mut Frame, area: Rect, title: String, detail: String) {
+    let p = pal();
+    f.render_widget(Block::new().style(Style::new().bg(c(p.accent.gamma_multiply(0.18)))), area);
+    let left = Line::from(vec![
+        Span::styled(" ● ", fg(p.accent)),
+        Span::styled(title, fg(p.text).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("  {detail}"), fg(p.muted)),
+    ]);
+    let n = tui.app.handoff.drafts.len();
+    let mut right = vec![Span::styled("C", fg(p.text)), Span::styled(" comment on all ", fg(p.muted))];
+    if n > 0 {
+        right.extend([
+            Span::styled(" L", fg(p.text)),
+            Span::styled(format!(" {} ", crate::ui::handoff::comments(n)), fg(p.muted)),
+        ]);
+    }
+    left_and_right(f, area, left, Line::from(right));
 }
 
 fn top_bar(tui: &Tui, f: &mut Frame, area: Rect) {
@@ -277,23 +316,81 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
 
     let layout = app.layout.clone();
     let height = body.height as usize;
-    let max = layout.rows.len().saturating_sub(height) as f32;
-    let offset = app.pending_scroll.take().unwrap_or(app.scroll.offset).clamp(0.0, max);
+    let max = layout.rows.len().saturating_sub(height);
+    let mut offset = (app.pending_scroll.take().unwrap_or(app.scroll.offset).max(0.0) as usize).min(max);
+
+    // The line cursor: at the top of a diff just opened; the view follows it when it moves,
+    // and it stays in sight when the view moves.
+    if tui.cursor_for.as_ref() != Some(&loaded.key) {
+        tui.cursor_for = Some(loaded.key.clone());
+        tui.cursor = offset;
+        tui.anchor = None;
+    }
+    // Not on the blank rows around the diff.
+    let (first, last) = super::cursor_range(&layout.rows);
+    tui.cursor = tui.cursor.clamp(first, last);
+    if tui.anchor.is_some_and(|a| a > last) {
+        tui.anchor = None;
+    }
+    if std::mem::take(&mut tui.cursor_moved) {
+        if tui.cursor < offset {
+            offset = tui.cursor.saturating_sub(first);
+        } else if tui.cursor >= offset + height {
+            offset = (tui.cursor + 2).saturating_sub(height).min(max);
+        }
+    } else {
+        let (top, bottom) = (offset.max(first), (offset + height).saturating_sub(1).min(last));
+        if top <= bottom {
+            tui.cursor = tui.cursor.clamp(top, bottom);
+        }
+    }
 
     let max_no = d.hunks.iter().flat_map(|h| &h.lines).flat_map(|l| [l.old_no, l.new_no]).flatten().max().unwrap_or(0);
     let digits = (max_no.max(d.source.len() as u32)).to_string().len().max(3);
-    let code_w = (body.width as usize).saturating_sub(2 * digits + 4);
+    let code_w = (body.width as usize).saturating_sub(gutter_w(digits));
     let max_x = (d.max_chars + 1).saturating_sub(code_w) as f32;
     let offset_x = app.pending_hscroll.take().unwrap_or(app.scroll.offset_x).clamp(0.0, max_x);
-    app.scroll.offset = offset;
+    app.scroll.offset = offset as f32;
     app.scroll.viewport_h = height as f32;
     app.scroll.content_h = layout.rows.len() as f32;
     app.scroll.offset_x = offset_x;
     app.scroll.max_x = max_x;
 
-    let rows = Rows { diff: d, hidden: &layout.hidden, digits, skip: offset_x as usize };
-    let lines: Vec<Line> = layout.rows.iter().skip(offset as usize).take(height).map(|r| rows.line(*r)).collect();
+    let picked = tui.anchor.map(|a| a.min(tui.cursor)..=a.max(tui.cursor));
+    let rows = Rows {
+        diff: d,
+        hidden: &layout.hidden,
+        digits,
+        skip: offset_x as usize,
+        drafts: (app.handoff.drafts.iter().filter(|c| c.path == loaded.key.path)).filter_map(|c| c.lines.clone()).collect(),
+    };
+    let lines: Vec<Line> = (layout.rows.iter().enumerate().skip(offset).take(height))
+        .map(|(i, r)| {
+            let mark = if i == tui.cursor {
+                Mark::Cursor
+            } else if picked.as_ref().is_some_and(|p| p.contains(&i)) {
+                Mark::Picked
+            } else {
+                Mark::None
+            };
+            rows.line(*r, mark)
+        })
+        .collect();
     f.render_widget(Paragraph::new(lines), body);
+}
+
+/// Columns before the code: the cursor, two line numbers, the sign.
+fn gutter_w(digits: usize) -> usize {
+    1 + 2 * digits + 2 + 3
+}
+
+/// What the first column of a diff row shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    Cursor,
+    /// One of the lines picked for a comment.
+    Picked,
 }
 
 /// Turns diff rows into terminal lines.
@@ -304,14 +401,34 @@ struct Rows<'a> {
     digits: usize,
     /// Characters of code scrolled out on the left.
     skip: usize,
+    /// The lines of the drafts on this file.
+    drafts: Vec<Lines>,
 }
 
 impl Rows<'_> {
-    fn line(&self, row: Row) -> Line<'static> {
+    fn line(&self, row: Row, mark: Mark) -> Line<'static> {
+        let mut line = self.row(row);
         let p = pal();
-        let gutter = " ".repeat(2 * self.digits + 4);
+        let first = match mark {
+            Mark::Cursor => Span::styled("▌", fg(p.accent)),
+            Mark::Picked => Span::styled("┃", fg(p.accent)),
+            Mark::None => Span::raw(" "),
+        };
+        line.spans.insert(0, first);
+        // The numbers of picked lines are tinted, like a drag over them in the window.
+        if mark == Mark::Picked
+            && let Some(numbers) = line.spans.get_mut(1)
+        {
+            numbers.style = numbers.style.bg(c(p.accent.gamma_multiply(0.35)));
+        }
+        line
+    }
+
+    fn row(&self, row: Row) -> Line<'static> {
+        let p = pal();
+        let gutter = " ".repeat(gutter_w(self.digits) - 1);
         match row {
-            Row::Gap => Line::default(),
+            Row::Gap => Line::from(Span::raw(gutter)),
             Row::Hunk(h) => {
                 let hunk = &self.diff.hunks[h];
                 let hidden = self.hidden.get(h).copied().unwrap_or(0);
@@ -356,10 +473,16 @@ impl Rows<'_> {
         };
         let no = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
         let d = self.digits;
-        let mut spans = vec![
-            Span::styled(format!("{:>d$} {:>d$} ", no(old_no), no(new_no)), Style::new().fg(c(num)).bg(c(gutter_bg))),
-            Span::styled(format!(" {sign} "), Style::new().fg(c(sign_color))),
-        ];
+        // Comments: on the side the agent sees (deleted lines on the old one), with a mark
+        // where each one ends.
+        let old = line.kind == LineKind::Del;
+        let side_no = if old { old_no } else { new_no };
+        let on = |l: &&Lines| side_no.is_some_and(|n| l.covers(old, n, &line.text));
+        let commented = self.drafts.iter().any(|l| on(&l));
+        let ends = self.drafts.iter().any(|l| on(&l) && Some(l.end) == side_no);
+        let num_style = if commented { fg(p.accent).bg(c(gutter_bg)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(num)).bg(c(gutter_bg)) };
+        let sign = if ends { Span::styled(" ◆ ", fg(p.accent)) } else { Span::styled(format!(" {sign} "), fg(sign_color)) };
+        let mut spans = vec![Span::styled(format!("{:>d$} {:>d$} ", no(old_no), no(new_no)), num_style), sign];
 
         // The highlighted text, or the plain one if it has not been highlighted.
         let job = &line.job;
@@ -400,17 +523,25 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
             let key = |k: &str, what: &str| {
                 [Span::styled(format!(" {k}"), fg(p.text)), Span::styled(format!(" {what} "), fg(p.muted))]
             };
-            Line::from(
-                [
+            let keys = if tui.app.comment.is_some() {
+                vec![key("Esc", "done"), key("Enter", "new line")]
+            } else if tui.list.is_some() {
+                vec![key("j/k", "move"), key("Enter", "edit"), key("Esc", "close")]
+            } else if tui.anchor.is_some() {
+                vec![key("j/k", "more lines"), key("c", "comment on them"), key("Esc", "cancel")]
+            } else {
+                vec![
                     key("n/p", "file"),
-                    key("j/k", "scroll"),
+                    key("j/k", "line"),
                     key("h/l", "sideways"),
                     key("1-3", "scope"),
                     key("r", "reviewed"),
+                    key("V", "pick lines"),
+                    key("c", "comment"),
                     key("q", "quit"),
                 ]
-                .concat(),
-            )
+            };
+            Line::from(keys.concat())
         }
     };
     let mut right = Vec::new();
@@ -420,4 +551,107 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
     let secs = app.last_refresh.elapsed().as_secs();
     right.push(Span::styled(format!("updated {secs} s ago "), fg(p.faint)));
     left_and_right(f, area, left, Line::from(right));
+}
+
+/// A rectangle `w` × `h` in the middle of `area`.
+fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let (w, h) = (w.min(area.width), h.min(area.height));
+    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 3, width: w, height: h }
+}
+
+fn panel(f: &mut Frame, rect: Rect, title: &str) -> Rect {
+    let p = pal();
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(fg(p.accent))
+        .title(Span::styled(format!(" {title} "), fg(p.text).add_modifier(Modifier::BOLD)))
+        .style(Style::new().bg(c(p.panel)).fg(c(p.text)));
+    f.render_widget(Clear, rect);
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    Rect { x: inner.x + 1, width: inner.width.saturating_sub(2), ..inner }
+}
+
+/// The panel to write a comment: where it goes, the code it is on and the text.
+fn comment_panel(tui: &mut Tui, f: &mut Frame, area: Rect) {
+    let p = pal();
+    let Some(editor) = &tui.app.comment else { return };
+    let comment = &editor.comment;
+    let general = comment.path.is_empty();
+    let quote: Vec<&str> = comment.lines.as_ref().map(|l| l.code.split('\n').collect()).unwrap_or_default();
+    let more = quote.len().saturating_sub(MAX_QUOTE);
+    let quote_h = quote.len().min(MAX_QUOTE) + usize::from(more > 0);
+    let place_h = usize::from(!general);
+    let height = 2 + place_h + quote_h + usize::from(quote_h > 0) + TEXT_ROWS + 2;
+    let rect = centered(area, 84.min(area.width.saturating_sub(4)), height as u16);
+    let title = if general { "Comment on the whole change" } else { "Request changes" };
+    let inner = panel(f, rect, title);
+    let width = inner.width as usize;
+    tui.text_width = width.saturating_sub(2).max(2);
+
+    let mut y = inner.y;
+    let mut put = |f: &mut Frame, line: Line, h: u16| {
+        f.render_widget(Paragraph::new(line), Rect { y, height: h, ..inner });
+        y += h;
+    };
+    if !general {
+        put(f, Line::styled(tail(&comment.place(), width), fg(p.muted)), 1);
+    }
+    for l in quote.iter().take(MAX_QUOTE) {
+        put(f, Line::styled(format!(" {l}"), fg(p.text)).style(Style::new().bg(c(p.bg))), 1);
+    }
+    if more > 0 {
+        put(f, Line::styled(format!(" … {more} more"), fg(p.muted)).style(Style::new().bg(c(p.bg))), 1);
+    }
+    if quote_h > 0 {
+        y += 1;
+    }
+
+    // The text, scrolled to keep the cursor in sight.
+    let box_rect = Rect { y, height: TEXT_ROWS as u16, ..inner };
+    f.render_widget(Block::new().style(Style::new().bg(c(p.bg))), box_rect);
+    let text = tui.text.get_or_insert_with(|| super::editor::TextBox::new(&comment.text));
+    let (rows, (row, col)) = text.layout(tui.text_width);
+    let first = (row + 1).saturating_sub(TEXT_ROWS);
+    let shown: Vec<Line> = if text.is_empty() {
+        let hint = if general { "What should the agent change?" } else { "What should the agent change here?" };
+        vec![Line::styled(format!(" {hint}"), fg(p.faint))]
+    } else {
+        rows.iter().skip(first).take(TEXT_ROWS).map(|r| Line::raw(format!(" {r}"))).collect()
+    };
+    f.render_widget(Paragraph::new(shown), box_rect);
+    f.set_cursor_position((box_rect.x + 1 + col as u16, box_rect.y + (row - first) as u16));
+    y += TEXT_ROWS as u16 + 1;
+
+    let deletes = if tui.app.handoff.draft(comment).is_some() { " · empty text deletes it" } else { "" };
+    let hint = format!("Esc done{deletes} · the agent {}", crate::ui::handoff::GETS_THEM);
+    f.render_widget(Paragraph::new(Line::styled(tail_end(&hint, width), fg(p.muted))), Rect { y, height: 1, ..inner });
+}
+
+/// `text` cut to `width` characters by dropping its end.
+fn tail_end(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+/// The comments so far, to open one: also the only way to those whose lines are gone.
+fn drafts_panel(tui: &Tui, f: &mut Frame, area: Rect, selected: usize) {
+    let p = pal();
+    let drafts = &tui.app.handoff.drafts;
+    let rows = (area.height as usize).saturating_sub(6).max(2) / 2;
+    let rect = centered(area, 72.min(area.width.saturating_sub(4)), (drafts.len().min(rows) * 2 + 2) as u16);
+    let inner = panel(f, rect, "Comments for the agent");
+    let width = inner.width as usize;
+    let first = (selected + 1).saturating_sub(rows);
+    let mut lines = Vec::new();
+    for (i, d) in drafts.iter().enumerate().skip(first).take(rows) {
+        let style = if i == selected { Style::new().bg(c(p.selected)) } else { Style::new() };
+        let text = d.text.lines().next().unwrap_or_default();
+        lines.push(Line::styled(tail(&d.place(), width), fg(p.muted)).style(style));
+        lines.push(Line::styled(tail_end(text, width), fg(p.text)).style(style));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
 }

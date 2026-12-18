@@ -28,14 +28,14 @@ impl CommentEditor {
 }
 
 /// When the agent gets the comments.
-const GETS_THEM: &str = "gets your comments when every file is reviewed";
+pub const GETS_THEM: &str = "gets your comments when every file is reviewed";
 
-fn comments(n: usize) -> String {
+pub fn comments(n: usize) -> String {
     format!("{n} {}", if n == 1 { "comment" } else { "comments" })
 }
 
 /// Title and detail of the bar, if there is anything to say.
-fn bar_text(app: &App) -> Option<(String, String)> {
+pub fn bar_text(app: &App) -> Option<(String, String)> {
     let h = &app.handoff;
     let all_reviewed = app.all_reviewed();
     if let Some(summary) = &h.request {

@@ -72,11 +72,28 @@ aftersight tui [PATH]                  # the terminal version (default: the curr
 ### In the terminal
 
 `aftersight tui` shows the same review in the terminal, with the theme chosen in the app: the
-files to review and reviewed, the diff with its syntax colors, and the same marks (they are
-shared with the app). Keys: `n`/`p` file, `j`/`k` scroll (`Space`/`PageDown`, `Ctrl+D`/`Ctrl+U`,
-`g`/`G`), `h`/`l` sideways, `1`/`2`/`3` or `Tab` scope, `r` reviewed, `Ctrl+R` refresh, `q`
-quit. The mouse scrolls the diff and picks files. It needs a terminal with 24-bit color. For
-now it has only the unified view: side by side, folds, the filter and comments come later.
+files to review and reviewed, the diff with its syntax colors, and the same marks and comments
+(they are shared with the app). It works with coding agents just like the window, and closes by
+itself once the agent knows how the review ended.
+
+| Key | Action |
+|---|---|
+| `n` / `p` | Next / previous file |
+| `j` / `k` (or `↓` / `↑`) | Move the line cursor (`g` / `G` first / last) |
+| `Space`, `Ctrl+D` / `Ctrl+U`, `PageDown` / `PageUp` | Scroll by a page or half |
+| `h` / `l` (or `←` / `→`) | Scroll sideways |
+| `1` / `2` / `3`, `Tab` | Scope: All, Staged, Unstaged |
+| `r` | Mark the file as reviewed |
+| `V` | Pick lines from the cursor (move it to take more, `Esc` to cancel) |
+| `c` | Comment on the picked lines, or on the file |
+| `Shift+C` | Comment on the whole change |
+| `L` | List the comments, to open one again |
+| `Esc` | Close a comment (it is kept; an empty one is removed) |
+| `Ctrl+R`, `q` | Refresh, quit |
+
+The mouse scrolls the diff, picks files, and a drag over the diff picks lines. It needs a
+terminal with 24-bit color. For now it has only the unified view: side by side, folds and the
+filter come later.
 
 ### Keyboard shortcuts
 

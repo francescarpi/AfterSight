@@ -10,7 +10,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 
 use super::Tui;
 use crate::app::{App, ViewMode};
+use crate::diff::Row;
 use crate::git::Scope;
+use crate::handoff::{Outcome, Review};
 use crate::testutil::{TempRepo, numbered, numbered_with};
 
 struct Harness {
@@ -58,6 +60,30 @@ impl Harness {
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn typing(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(KeyCode::Char(c));
+        }
+    }
+
+    /// Move the line cursor to the row of the line that reads `text`.
+    fn cursor_to(&mut self, text: &str) {
+        let loaded = self.tui.app.loaded.clone().unwrap();
+        let row = (self.tui.app.layout.rows.iter())
+            .position(|r| matches!(*r, Row::Line(h, l) if loaded.diff.line((h, l)).text == text))
+            .unwrap_or_else(|| panic!("no line {text:?}"));
+        self.press(KeyCode::Char('g'));
+        while self.tui.cursor < row {
+            self.press(KeyCode::Char('j'));
+        }
+        assert_eq!(self.tui.cursor, row);
+    }
+
+    fn show(&mut self, path: &str) {
+        self.tui.app.select(path.into());
+        self.settle(path, |app| app.loaded.as_ref().is_some_and(|l| l.key.path == path));
     }
 
     fn selected(&self) -> String {
@@ -140,14 +166,20 @@ fn scrolls_and_stays_within_the_diff() {
     repo.commit_all("init");
     repo.write("long.txt", &numbered(200));
     let mut h = Harness::open(repo);
+    // `j` moves the line cursor; the view only follows once it reaches the bottom.
+    // It starts on the first row that is not blank.
+    assert_eq!(h.tui.cursor, 1);
     h.press(KeyCode::Char('j'));
-    assert_eq!(h.tui.app.scroll.offset, 1.0);
+    assert_eq!((h.tui.cursor, h.tui.app.scroll.offset), (2, 0.0));
+    h.press(KeyCode::Char(' '));
+    assert!(h.tui.app.scroll.offset > 0.0);
     h.press(KeyCode::End);
     let max = h.tui.app.scroll.content_h - h.tui.app.scroll.viewport_h;
     assert_eq!(h.tui.app.scroll.offset, max);
     assert!(h.screen().contains("line 200"), "{}", h.screen());
+    assert_eq!(h.tui.cursor, h.tui.app.layout.rows.len() - 2, "the last row with something");
     h.press(KeyCode::Char('g'));
-    assert_eq!(h.tui.app.scroll.offset, 0.0);
+    assert_eq!((h.tui.cursor, h.tui.app.scroll.offset), (1, 0.0));
 }
 
 #[test]
@@ -184,4 +216,116 @@ fn quits_on_q_and_ctrl_c() {
     h.tui.quit = false;
     h.tui.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(h.tui.quit);
+}
+
+#[test]
+fn the_agent_bar_says_who_is_waiting() {
+    let mut h = Harness::open(repo());
+    assert!(!h.screen().contains("waiting"));
+    Review::of(h._repo.path()).unwrap().request(Some("Renamed things")).unwrap();
+    h.tui.app.refresh();
+    h.settle("the request", |app| app.handoff.request.is_some());
+    let screen = h.screen();
+    assert!(screen.contains("An agent is waiting for your review") && screen.contains("Renamed things"), "{screen}");
+}
+
+#[test]
+fn commenting_on_a_file_and_on_lines() {
+    let mut h = Harness::open(repo());
+    h.show("a.txt");
+
+    // On the file: plain keys are text while the panel is open, and Esc keeps it.
+    h.press(KeyCode::Char('c'));
+    assert!(h.screen().contains("Request changes"), "{}", h.screen());
+    h.typing("why? q");
+    h.press(KeyCode::Esc);
+    assert!(!h.tui.quit);
+    assert_eq!(h.tui.app.handoff.drafts.len(), 1);
+    assert_eq!((h.tui.app.handoff.drafts[0].path.as_str(), h.tui.app.handoff.drafts[0].text.as_str()), ("a.txt", "why? q"));
+
+    // On lines: `V` and the cursor pick them, on the side of the first one.
+    h.cursor_to("changed fifty");
+    h.press(KeyCode::Char('V'));
+    h.press(KeyCode::Char('j'));
+    h.press(KeyCode::Char('c'));
+    assert!(h.screen().contains("a.txt, lines 50-51"), "{}", h.screen());
+    h.typing("not like this");
+    h.press(KeyCode::Esc);
+    let lines = h.tui.app.handoff.drafts[1].lines.clone().unwrap();
+    assert_eq!((lines.old, lines.start, lines.end, lines.code.as_str()), (false, 50, 51, "changed fifty\nline 51"));
+    assert!(h.tui.anchor.is_none());
+    assert!(h.screen().contains('◆'), "the mark where the comment ends:\n{}", h.screen());
+
+    // A deleted line is on the old side.
+    h.cursor_to("line 50");
+    h.press(KeyCode::Char('V'));
+    h.press(KeyCode::Char('c'));
+    h.typing("x");
+    h.press(KeyCode::Esc);
+    let lines = h.tui.app.handoff.drafts[2].lines.clone().unwrap();
+    assert_eq!((lines.old, lines.start, lines.end), (true, 50, 50));
+
+    // The list opens a comment again; emptying it removes it.
+    h.press(KeyCode::Char('L'));
+    assert!(h.screen().contains("Comments for the agent"), "{}", h.screen());
+    h.press(KeyCode::Enter);
+    assert_eq!(h.tui.app.comment.as_ref().unwrap().comment.text, "why? q");
+    for _ in 0..6 {
+        h.press(KeyCode::Backspace);
+    }
+    h.press(KeyCode::Esc);
+    assert_eq!(h.tui.app.handoff.drafts.len(), 2);
+
+    // On the whole change.
+    h.press(KeyCode::Char('C'));
+    assert!(h.screen().contains("Comment on the whole change"));
+    h.tui.paste("all\r\nof it");
+    h.press(KeyCode::Esc);
+    assert_eq!(h.tui.app.handoff.drafts[2].text, "all\nof it");
+    assert_eq!(h.tui.app.handoff.drafts[2].path, "");
+}
+
+#[test]
+fn hands_the_comments_over_and_closes_when_the_agent_knows() {
+    let mut h = Harness::open(repo());
+    let review = Review::of(h._repo.path()).unwrap();
+    review.request(Some("Did things")).unwrap();
+    h.tui.app.refresh();
+    h.settle("the request", |app| app.handoff.request.is_some());
+
+    h.show("a.txt");
+    h.press(KeyCode::Char('c'));
+    h.typing("redo");
+    h.press(KeyCode::Esc);
+    for _ in 0..3 {
+        h.press(KeyCode::Char('r'));
+    }
+    h.settle("the hand-over", |app| app.handoff.drafts.is_empty());
+    let status = review.wait(None, || false, |_| {}).unwrap();
+    assert_eq!(status.outcome(), Outcome::ChangesRequested);
+    assert_eq!(status.feedback[0].text, "redo");
+    assert!(!h.tui.quit, "the agent does not have it yet");
+    review.delivered(&status);
+    h.tui.app.refresh();
+    h.settle("the end", |app| app.finished);
+    h.frame();
+    assert!(h.tui.quit);
+}
+
+#[test]
+fn dragging_over_the_diff_picks_lines() {
+    let mut h = Harness::open(repo());
+    h.show("a.txt");
+    h.frame();
+    let area = h.tui.diff_area;
+    let mouse = |kind, row| MouseEvent { kind, column: area.x + 3, row: area.y + row, modifiers: KeyModifiers::NONE };
+    // Rows 2 to 4 are the context lines 47 to 49 (after a gap and the hunk header).
+    h.tui.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2));
+    h.tui.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 4));
+    h.tui.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 4));
+    assert_eq!((h.tui.anchor, h.tui.cursor), (Some(2), 4));
+    assert_eq!(h.tui.picked_lines(), Some((false, 47, 49)));
+    // A deleted line in the middle is on the other side: it is left out.
+    h.tui.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5));
+    assert_eq!(h.tui.picked_lines(), Some((false, 47, 49)));
 }

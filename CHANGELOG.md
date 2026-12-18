@@ -9,8 +9,10 @@ turns that section into the next version and its release notes.
 ## Unreleased
 
 - `aftersight tui` reviews in the terminal: the changed files, their diffs with the app's theme
-  and syntax colors, the three scopes and the "reviewed" marks, with the same keys. Side by side,
-  folds, the filter and comments come later.
+  and syntax colors, the three scopes, the "reviewed" marks and the comments for a coding agent
+  (on lines, on a file or on the whole change), with the agent's bar. Like the window, it closes
+  by itself once the agent knows how the review ended. Side by side, folds and the filter come
+  later.
 
 ## 0.5.0 - 2026-12-17
 
