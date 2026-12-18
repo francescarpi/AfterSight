@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-18
+
 - `aftersight tui` reviews in the terminal: the changed files, their diffs with the app's theme
   and syntax colors, the three scopes, the "reviewed" marks and the comments for a coding agent
   (on lines, on a file or on the whole change), with the agent's bar. Like the window, it closes
