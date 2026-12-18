@@ -57,12 +57,16 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
     if let Some((title, detail)) = bar {
         agent_bar(tui, f, agent, title, detail);
     }
-    let side_w = (body.width / 4).clamp(24, 48).min(body.width / 2);
+    let side_w = if tui.app.sidebar_open { (body.width / 4).clamp(24, 48).min(body.width / 2) } else { strip_width(tui) };
     let [side, sep, main] =
         Layout::horizontal([Constraint::Length(side_w), Constraint::Length(1), Constraint::Fill(1)]).areas(body);
     let line: Vec<Line> = (0..sep.height).map(|_| Line::styled("│", fg(p.border))).collect();
     f.render_widget(Paragraph::new(line), sep);
-    sidebar(tui, f, side);
+    if tui.app.sidebar_open {
+        sidebar(tui, f, side);
+    } else {
+        strip(tui, f, side);
+    }
     diff_pane(tui, f, main);
     status_bar(tui, f, status);
     if tui.app.comment.is_some() {
@@ -192,6 +196,73 @@ fn file_row(tui: &Tui, file: &FileEntry, width: usize, indent: usize) -> Line<'s
         line = line.style(Style::new().bg(c(p.selected)));
     }
     line
+}
+
+/// The progress of the reduced sidebar: reviewed and total in the scope.
+fn progress_text(tui: &Tui) -> String {
+    let (done, total) = tui.app.review_progress();
+    format!("{done}/{total}")
+}
+
+fn strip_width(tui: &Tui) -> u16 {
+    (progress_text(tui).width() as u16 + 2).max(7)
+}
+
+/// The reduced sidebar (`s`): the progress, then a mark per file in the order `n` / `p`
+/// follow (its status letter while to review, a tick once reviewed).
+fn strip(tui: &mut Tui, f: &mut Frame, area: Rect) {
+    let p = pal();
+    let width = area.width as usize;
+    let [head, list] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    let (done, total) = tui.app.review_progress();
+    let complete = done == total && total > 0;
+    let bar_w = width.saturating_sub(2);
+    let filled = (bar_w * done).checked_div(total).unwrap_or(0);
+    let header = vec![
+        Line::styled(format!(" {}", progress_text(tui)), fg(if complete { p.add } else { p.text }).add_modifier(Modifier::BOLD)),
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled("━".repeat(filled), fg(if complete { p.add } else { p.accent })),
+            Span::styled("━".repeat(bar_w - filled), fg(p.border)),
+        ]),
+    ];
+    f.render_widget(Paragraph::new(header), head);
+    tui.list_area = list;
+
+    let files = tui.app.visible_files();
+    let rows: Vec<(Line, ListRow)> = files
+        .iter()
+        .map(|file| {
+            let (mark, style) = if tui.app.reviews.is_reviewed(file) {
+                ("✓".to_owned(), fg(p.add))
+            } else if tui.app.reviews.changed_since_review(file) {
+                ("●".to_owned(), fg(p.modified))
+            } else {
+                let (color, _) = theme::status_colors(file.kind(tui.app.scope));
+                (file.kind(tui.app.scope).letter().to_owned(), fg(color).add_modifier(Modifier::BOLD))
+            };
+            let selected = tui.app.selected.as_ref() == Some(&file.path);
+            let line = Line::from(vec![
+                Span::styled(if selected { "▌" } else { " " }, fg(p.accent)),
+                Span::styled(format!("{mark:^w$}", w = width.saturating_sub(2)), style),
+            ]);
+            let line = if selected { line.style(Style::new().bg(c(p.selected))) } else { line };
+            (line, ListRow::File(file.path.clone()))
+        })
+        .collect();
+
+    let height = list.height as usize;
+    if let Some(i) = rows.iter().position(|(_, r)| matches!(r, ListRow::File(p) if Some(p) == tui.app.selected.as_ref())) {
+        if i < tui.list_offset {
+            tui.list_offset = i;
+        } else if i >= tui.list_offset + height {
+            tui.list_offset = i + 1 - height;
+        }
+    }
+    tui.list_offset = tui.list_offset.min(rows.len().saturating_sub(height));
+    let shown: Vec<(Line, ListRow)> = rows.into_iter().skip(tui.list_offset).take(height).collect();
+    tui.list_rows = shown.iter().map(|(_, r)| r.clone()).collect();
+    f.render_widget(Paragraph::new(shown.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), list);
 }
 
 fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
@@ -787,6 +858,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ("r", "mark as reviewed, and go to the next one to review"),
         ("1 2 3, Tab", "All, Staged or Unstaged changes"),
         ("/", "filter files (Esc afterwards clears it)"),
+        ("s", "sidebar: just the progress and a mark per file, or all"),
         ("click", "a file to show it, a section or folder to fold it"),
     ]),
     ("Diff", &[

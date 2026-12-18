@@ -336,7 +336,10 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   folds it, with the same keys in `App::collapsed_dirs` (`TODO_KEY`, `DONE_KEY`).
 - **Theme** (`t`): a list where moving shows each theme at once (`theme::set_theme`,
   `bump_style`, `App::restyle`), `Enter` keeps it and `Esc` goes back.
-- **The terminal's own choices** (theme, view) are saved in `tui.json` next to eframe's
+- **Reduced sidebar** (`s`, `App::sidebar_open`): the progress and a mark per file in `n`/`p`
+  order (status letter, tick once reviewed, amber dot if changed since); `/` expands it,
+  because the filter is in the whole one, like `⌘P` in the window.
+- **The terminal's own choices** (theme, view, sidebar) are saved in `tui.json` next to eframe's
   storage, as they are made; without one, the app's is used (read from `app.ron`). Kept apart
   because a terminal has its own background, and because the app owns `app.ron`.
 - **Help** (`?`): the `HELP` table in `draw.rs`. Add a key there when adding one.

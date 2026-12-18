@@ -172,7 +172,14 @@ impl Tui {
                 self.app.filter.clear();
                 self.app.filter_changed();
             }
-            KeyCode::Char('/') => self.filtering = true,
+            KeyCode::Char('/') => {
+                // The filter is in the whole sidebar.
+                if !self.app.sidebar_open {
+                    self.set_sidebar(true);
+                }
+                self.filtering = true;
+            }
+            KeyCode::Char('s') => self.set_sidebar(!self.app.sidebar_open),
             KeyCode::Char('?') => self.help = Some(0),
             KeyCode::Char('t') => {
                 let selected = theme::PALETTES.iter().position(|p| p.id == theme::pal().id).unwrap_or(0);
@@ -328,6 +335,13 @@ impl Tui {
         }
         let id = theme::PALETTES[picker.selected].id;
         self.set_theme(id);
+    }
+
+    /// The whole sidebar, or the narrow strip with the progress and a mark per file.
+    fn set_sidebar(&mut self, open: bool) {
+        self.app.sidebar_open = open;
+        self.list_offset = 0;
+        self.save_pref("sidebar_open", if open { "true" } else { "false" });
     }
 
     /// Keep one of the terminal's own choices for the next start.
@@ -524,26 +538,36 @@ fn read_prefs(dir: Option<&Path>) -> serde_json::Value {
     dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join(PREFS_FILE)))
 }
 
-/// The theme and the diff view: the terminal's own choice of each, or else the app's. The
-/// app's are read from eframe's storage (also a JSON map of strings), never written there: the
-/// app writes that file whole.
-fn load_settings(dir: Option<&Path>) -> ViewMode {
+/// What the terminal starts with, besides the theme (which is applied).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Start {
+    view: ViewMode,
+    sidebar_open: bool,
+}
+
+/// The theme, the diff view and the sidebar: the terminal's own choice of each, or else the
+/// app's. The app's are read from eframe's storage (also a JSON map of strings), never written
+/// there: the app writes that file whole.
+fn load_settings(dir: Option<&Path>) -> Start {
     let app = dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join("app.ron")));
     let own = read_prefs(dir);
     let pick = |key: &str| [&own, &app].into_iter().filter_map(|v| v.get(key)?.as_str()).map(str::to_owned).collect::<Vec<_>>();
     if let Some(id) = pick("theme").iter().find(|id| theme::PALETTES.iter().any(|p| p.id == id.as_str())) {
         theme::set_theme(id);
     }
-    pick("view").iter().find_map(|v| ViewMode::from_key(v)).unwrap_or(ViewMode::Unified)
+    Start {
+        view: pick("view").iter().find_map(|v| ViewMode::from_key(v)).unwrap_or(ViewMode::Unified),
+        sidebar_open: pick("sidebar_open").first().is_none_or(|v| v != "false"),
+    }
 }
 
 /// Run the terminal version on the repository at `path` until the user quits.
 pub fn run(path: &Path) -> Result<(), String> {
     let prefs = eframe::storage_dir("aftersight");
-    let view = load_settings(prefs.as_deref());
+    let start = load_settings(prefs.as_deref());
     let (tx, rx) = mpsc::channel();
     let wake = tx.clone();
-    let mut app = App::with_waker(Arc::new(move || drop(wake.send(Msg::Wake))), view, true);
+    let mut app = App::with_waker(Arc::new(move || drop(wake.send(Msg::Wake))), start.view, start.sidebar_open);
     app.open(path);
     if app.repo.is_none() {
         return Err(app.error.unwrap_or_else(|| format!("cannot open {}", path.display())));

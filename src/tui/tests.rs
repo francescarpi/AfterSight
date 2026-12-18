@@ -520,17 +520,52 @@ fn the_view_is_kept_for_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = Harness::open(repo());
     h.tui.prefs = Some(dir.path().to_owned());
-    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Unified);
+    assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Unified);
     h.press(KeyCode::Char('v'));
-    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Split);
+    assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Split);
     h.press(KeyCode::Char('v'));
-    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Unified);
+    assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Unified);
 
     // The theme kept next to it stays; and without a choice of its own, the app's view counts.
     std::fs::write(dir.path().join(super::PREFS_FILE), r#"{"theme":"nord"}"#).unwrap();
     std::fs::write(dir.path().join("app.ron"), r#"{"view":"split","theme":"dracula"}"#).unwrap();
     let before = crate::theme::pal().id;
-    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Split);
+    assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Split);
     assert_eq!(crate::theme::pal().id, "nord");
     crate::theme::set_theme(before);
+}
+
+#[test]
+fn reducing_the_sidebar() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::open(repo());
+    h.tui.prefs = Some(dir.path().to_owned());
+    h.press(KeyCode::Char('s'));
+    assert!(!h.tui.app.sidebar_open);
+    assert!(!super::load_settings(Some(dir.path())).sidebar_open, "kept for the next start");
+    let screen = h.screen();
+    assert!(screen.contains("0/3") && !screen.contains("TO REVIEW"), "{screen}");
+
+    // A mark per file, in the order `n` / `p` follow; a click picks one.
+    let order: Vec<String> = h.tui.app.visible_files().iter().map(|f| f.path.clone()).collect();
+    let files: Vec<String> = (h.tui.list_rows.iter())
+        .filter_map(|r| if let super::ListRow::File(p) = r { Some(p.clone()) } else { None })
+        .collect();
+    assert_eq!(files, order);
+    h.press(KeyCode::Char('r'));
+    assert!(h.screen().contains("1/3") && h.screen().contains('✓'), "{}", h.screen());
+    let row = h.tui.list_rows.iter().position(|r| *r == super::ListRow::File(order[2].clone())).unwrap();
+    let area = h.tui.list_area;
+    h.tui.mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x + 1,
+        row: area.y + row as u16,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(h.selected(), order[2]);
+
+    // The filter is in the whole sidebar: `/` brings it back.
+    h.press(KeyCode::Char('/'));
+    assert!(h.tui.app.sidebar_open && h.tui.filtering);
+    assert!(super::load_settings(Some(dir.path())).sidebar_open);
 }

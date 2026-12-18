@@ -92,13 +92,14 @@ itself once the agent knows how the review ended.
 | `Shift+C` | Comment on the whole change |
 | `L` | List the comments, to open one again |
 | `Esc` | Close a comment (it is kept; an empty one is removed) |
+| `s` | Reduce the sidebar to the progress and a mark per file, or expand it |
 | `t` | Theme: try them with `j`/`k`, keep one with `Enter` |
 | `?` | Every key |
 | `Ctrl+R`, `q` | Refresh, quit |
 
 The mouse scrolls the diff, picks files, and a drag over the diff picks lines (side by side, on
-the half you click); a click on a section or folder folds it. The view and theme you choose in
-the terminal are kept for next time; until you choose them, it uses the app's. It needs a
+the half you click); a click on a section or folder folds it. The view, theme and sidebar you
+choose in the terminal are kept for next time; until you choose them, it uses the app's. It needs a
 terminal with 24-bit color.
 
 ### Keyboard shortcuts

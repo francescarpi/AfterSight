@@ -13,7 +13,7 @@ turns that section into the next version and its release notes.
   (on lines, on a file or on the whole change), with the agent's bar. Like the window, it closes
   by itself once the agent knows how the review ended. It has the unified and side-by-side views
   (`v`), the unchanged lines between hunks (`e`, `E`), the file filter (`/`), the files in their
-  folders as in the window, its own theme (`t`) and every key in `?`.
+  folders as in the window, the reduced sidebar (`s`), its own theme (`t`) and every key in `?`.
 - Agents' reviews can go to the terminal instead of the window: choose it in the settings or
   with `aftersight review-in terminal`, or tell the agent. It then asks you to run
   `aftersight tui` instead of opening the window.
