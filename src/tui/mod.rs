@@ -21,7 +21,7 @@ use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
 
 use crate::app::{App, ViewMode};
-use crate::diff::{LineKind, Row};
+use crate::diff::{EXPAND_STEP, Expand, LineKind, Row};
 use crate::git::Scope;
 use crate::handoff::Comment;
 use crate::theme;
@@ -65,6 +65,10 @@ pub struct Tui {
     text_width: usize,
     /// The list of comments (`L`) is open, with this one selected.
     list: Option<usize>,
+    /// Typing in the file filter (`/`).
+    filtering: bool,
+    /// Side by side: lines are picked on the old (left) side, chosen by clicking that half.
+    left: bool,
     quit: bool,
 }
 
@@ -84,6 +88,8 @@ impl Tui {
             text: None,
             text_width: 60,
             list: None,
+            filtering: false,
+            left: false,
             quit: false,
         }
     }
@@ -98,6 +104,9 @@ impl Tui {
         }
         if self.list.is_some() {
             return self.list_key(key);
+        }
+        if self.filtering {
+            return self.filter_key(key);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let page = (self.app.scroll.viewport_h - 2.0).max(1.0);
@@ -124,8 +133,25 @@ impl Tui {
                     self.app.toggle_reviewed(&path);
                 }
             }
-            KeyCode::Char('V') => self.anchor = if self.anchor.is_some() { None } else { Some(self.cursor) },
-            KeyCode::Esc => self.anchor = None,
+            KeyCode::Char('V') => {
+                self.left = false;
+                self.anchor = if self.anchor.is_some() { None } else { Some(self.cursor) };
+            }
+            KeyCode::Esc if self.anchor.is_some() => self.anchor = None,
+            KeyCode::Esc if !self.app.filter.is_empty() => {
+                self.app.filter.clear();
+                self.app.filter_changed();
+            }
+            KeyCode::Char('/') => self.filtering = true,
+            KeyCode::Char('v') => {
+                self.app.view = match self.app.view {
+                    ViewMode::Unified => ViewMode::Split,
+                    ViewMode::Split => ViewMode::Unified,
+                };
+                self.keep_cursor_on_its_line();
+            }
+            KeyCode::Char('e') => self.expand(false),
+            KeyCode::Char('E') => self.expand(true),
             KeyCode::Char('c') => match self.picked_lines() {
                 Some((old, start, end)) => {
                     self.app.comment_lines(old, start, end);
@@ -164,6 +190,71 @@ impl Tui {
             editor.comment.text = text.text();
         }
         self.app.save_comment(editor.comment);
+    }
+
+    /// Keys while typing in the file filter: text, except the ones that move between the files
+    /// it leaves and the ones that close it (the filter stays).
+    fn filter_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let before = self.app.filter.clone();
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter => self.filtering = false,
+            KeyCode::Char('c') if ctrl => self.filtering = false,
+            KeyCode::Char('u') if ctrl => self.app.filter.clear(),
+            KeyCode::Down => self.app.move_selection(1),
+            KeyCode::Up => self.app.move_selection(-1),
+            KeyCode::Backspace => drop(self.app.filter.pop()),
+            KeyCode::Char(c) if !ctrl => self.app.filter.push(c),
+            _ => {}
+        }
+        if self.app.filter != before {
+            self.app.filter_changed();
+        }
+    }
+
+    /// Show the unchanged lines of the fold whose header (or end bar) the cursor is on: 20 more,
+    /// next to the hunk, or all of them. The cursor and the view stay with the header.
+    fn expand(&mut self, all: bool) {
+        let Some(loaded) = self.app.loaded.clone() else { return };
+        let hunks = loaded.diff.hunks.len();
+        let row = self.app.layout.rows.get(self.cursor).copied();
+        let g = match row {
+            Some(Row::Hunk(h)) => h,
+            Some(Row::Fold(g)) => g,
+            _ => return,
+        };
+        let hidden = self.app.layout.hidden.get(g).copied().unwrap_or(0);
+        if hidden == 0 {
+            return;
+        }
+        let how = if all || hidden <= EXPAND_STEP {
+            Expand::All
+        } else if g == hunks {
+            Expand::Down
+        } else {
+            Expand::Up
+        };
+        self.app.expand_fold(g, how);
+        if let Some(now) = row.and_then(|r| self.app.layout.rows.iter().position(|x| *x == r)) {
+            let moved = now as f32 - self.cursor as f32;
+            self.app.pending_scroll = Some((self.app.scroll.offset + moved).max(0.0));
+            self.cursor = now;
+        }
+    }
+
+    /// After a change of view, the cursor is on the row of the same line in the new rows.
+    fn keep_cursor_on_its_line(&mut self) {
+        let line = self.line_of(self.cursor);
+        let before = self.cursor;
+        self.app.update_layout();
+        if let Some(line) = line {
+            let rows = self.app.layout.rows.len();
+            if let Some(now) = (0..rows).find(|&r| self.line_of(r) == Some(line) || self.other_side_of(r) == Some(line)) {
+                self.cursor = now;
+                self.app.pending_scroll = Some((self.app.scroll.offset + now as f32 - before as f32).max(0.0));
+            }
+        }
+        self.anchor = None;
     }
 
     fn list_key(&mut self, key: KeyEvent) {
@@ -210,6 +301,7 @@ impl Tui {
                 self.cursor = diff_row();
                 self.anchor = None;
                 self.drag_from = Some(self.cursor);
+                self.left = self.app.view == ViewMode::Split && m.column < self.diff_area.x + self.diff_area.width / 2;
             }
             MouseEventKind::Drag(MouseButton::Left) if over_diff && self.drag_from.is_some() => {
                 self.cursor = diff_row();
@@ -249,16 +341,31 @@ impl Tui {
     }
 
     /// The side and line of a diff row, for comments: deleted lines are on the old side, the
-    /// rest on the new one (the numbers the agent sees).
+    /// rest on the new one (the numbers the agent sees). Side by side, a row has a line on
+    /// each half: the right one, or the left one after a click on that half.
     fn line_of(&self, row: usize) -> Option<(bool, u32)> {
+        self.sides(row, self.left)
+    }
+
+    /// The line on the half `line_of` does not choose, if there is one.
+    fn other_side_of(&self, row: usize) -> Option<(bool, u32)> {
+        self.sides(row, !self.left).filter(|l| Some(*l) != self.line_of(row))
+    }
+
+    fn sides(&self, row: usize, left: bool) -> Option<(bool, u32)> {
         let loaded = self.app.loaded.as_ref()?;
+        let of = |at: (usize, usize)| {
+            let line = loaded.diff.line(at);
+            let old = line.kind == LineKind::Del;
+            Some((old, if old { line.old_no } else { line.new_no }?))
+        };
         match *self.app.layout.rows.get(row)? {
-            Row::Line(h, l) => {
-                let line = loaded.diff.line((h, l));
-                let old = line.kind == LineKind::Del;
-                Some((old, if old { line.old_no } else { line.new_no }?))
-            }
+            Row::Line(h, l) => of((h, l)),
             Row::Source { new, .. } => Some((false, new)),
+            Row::Pair(old, new) => {
+                let (first, second) = if left { (old, new) } else { (new, old) };
+                first.or(second).and_then(of)
+            }
             _ => None,
         }
     }
@@ -303,23 +410,25 @@ fn next_scope(scope: Scope, dir: isize) -> Scope {
     ALL[(i + dir).rem_euclid(ALL.len() as isize) as usize]
 }
 
-/// The theme chosen in the app's settings, read from eframe's storage (a JSON map of strings).
-fn load_theme() {
+/// The theme and the diff view chosen in the app, read from eframe's storage (a JSON map of
+/// strings). Only read: the app writes that file whole.
+fn load_settings() -> ViewMode {
     let saved = eframe::storage_dir("aftersight")
         .and_then(|dir| std::fs::read_to_string(dir.join("app.ron")).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|v| v.get("theme")?.as_str().map(str::to_owned));
-    if let Some(id) = saved {
-        theme::set_theme(&id);
+        .unwrap_or_default();
+    if let Some(id) = saved.get("theme").and_then(|v| v.as_str()) {
+        theme::set_theme(id);
     }
+    saved.get("view").and_then(|v| v.as_str()).and_then(ViewMode::from_key).unwrap_or(ViewMode::Unified)
 }
 
 /// Run the terminal version on the repository at `path` until the user quits.
 pub fn run(path: &Path) -> Result<(), String> {
-    load_theme();
+    let view = load_settings();
     let (tx, rx) = mpsc::channel();
     let wake = tx.clone();
-    let mut app = App::with_waker(Arc::new(move || drop(wake.send(Msg::Wake))), ViewMode::Unified, true);
+    let mut app = App::with_waker(Arc::new(move || drop(wake.send(Msg::Wake))), view, true);
     app.open(path);
     if app.repo.is_none() {
         return Err(app.error.unwrap_or_else(|| format!("cannot open {}", path.display())));

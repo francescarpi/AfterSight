@@ -81,6 +81,18 @@ impl Harness {
         assert_eq!(self.tui.cursor, row);
     }
 
+    /// Side by side: move the line cursor to the row whose new side reads `text`.
+    fn cursor_to_split(&mut self, text: &str) {
+        let loaded = self.tui.app.loaded.clone().unwrap();
+        let row = (self.tui.app.layout.rows.iter())
+            .position(|r| matches!(*r, Row::Pair(_, Some(n)) if loaded.diff.line(n).text == text))
+            .unwrap_or_else(|| panic!("no line {text:?}"));
+        self.press(KeyCode::Char('g'));
+        while self.tui.cursor < row {
+            self.press(KeyCode::Char('j'));
+        }
+    }
+
     fn show(&mut self, path: &str) {
         self.tui.app.select(path.into());
         self.settle(path, |app| app.loaded.as_ref().is_some_and(|l| l.key.path == path));
@@ -145,15 +157,18 @@ fn keys_move_between_files_and_scopes() {
 #[test]
 fn every_file_draws_in_every_scope() {
     let mut h = Harness::open(repo());
-    for scope in ['1', '2', '3'] {
-        h.press(KeyCode::Char(scope));
-        let files: Vec<String> = h.tui.app.visible_files().iter().map(|f| f.path.clone()).collect();
-        for path in files {
-            h.tui.app.select(path.clone());
-            h.settle(&path, |app| app.loaded.as_ref().is_some_and(|l| l.key.path == path));
-            // Scrolling past either end, and sideways, must not panic.
-            for key in [KeyCode::End, KeyCode::Char('l'), KeyCode::Home, KeyCode::Char('h'), KeyCode::Char('k')] {
-                h.press(key);
+    for view in [ViewMode::Unified, ViewMode::Split] {
+        h.tui.app.view = view;
+        for scope in ['1', '2', '3'] {
+            h.press(KeyCode::Char(scope));
+            let files: Vec<String> = h.tui.app.visible_files().iter().map(|f| f.path.clone()).collect();
+            for path in files {
+                h.tui.app.select(path.clone());
+                h.settle(&path, |app| app.loaded.as_ref().is_some_and(|l| l.key.path == path));
+                // Scrolling past either end, and sideways, and expanding, must not panic.
+                for key in "Gelhgekh".chars() {
+                    h.press(KeyCode::Char(key));
+                }
             }
         }
     }
@@ -328,4 +343,97 @@ fn dragging_over_the_diff_picks_lines() {
     // A deleted line in the middle is on the other side: it is left out.
     h.tui.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5));
     assert_eq!(h.tui.picked_lines(), Some((false, 47, 49)));
+}
+
+#[test]
+fn side_by_side_keeps_each_half_in_its_place() {
+    let repo = TempRepo::new();
+    repo.write("w.txt", "short\nsame\n");
+    repo.commit_all("init");
+    // Wide characters, and a line far longer than a half.
+    repo.write("w.txt", &format!("漢字の行です\nsame\n{}\n", "x".repeat(300)));
+    let mut h = Harness::open(repo);
+    h.press(KeyCode::Char('v'));
+    assert_eq!(h.tui.app.view, ViewMode::Split);
+    let screen = h.screen();
+    assert!(screen.contains("Side by side"), "{screen}");
+    // The old and new versions of the first line share a row.
+    let row = screen.lines().find(|l| l.contains("short")).expect("the old line");
+    // (Each wide character takes two cells: the buffer has a blank after it.)
+    assert!(row.replace(' ', "").contains("漢字の行です"), "{screen}");
+    // The separator between the halves is in the same column on every row of code.
+    let buf = h.term.backend().buffer().clone();
+    let area = h.tui.diff_area;
+    let columns: std::collections::HashSet<u16> = (area.y..area.y + area.height)
+        .filter_map(|y| (area.x..area.x + area.width).find(|&x| buf[(x, y)].symbol() == "│"))
+        .collect();
+    assert_eq!(columns.len(), 1, "separator columns: {columns:?}\n{screen}");
+
+    // `v` again, with the cursor on a line: it stays on that line.
+    h.cursor_to_split("same");
+    h.press(KeyCode::Char('v'));
+    let loaded = h.tui.app.loaded.clone().unwrap();
+    let Row::Line(hk, l) = h.tui.app.layout.rows[h.tui.cursor] else { panic!("not on a line") };
+    assert_eq!(loaded.diff.line((hk, l)).text, "same");
+}
+
+#[test]
+fn clicking_the_left_half_picks_the_old_side() {
+    let mut h = Harness::open(repo());
+    h.show("a.txt");
+    h.press(KeyCode::Char('v'));
+    // The row with the deleted line 50 on the left and the added one on the right.
+    let pair = (h.tui.app.layout.rows.iter()).position(|r| matches!(*r, Row::Pair(Some(o), Some(n)) if o != n)).unwrap();
+    let area = h.tui.diff_area;
+    let at = |x| MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: area.y + pair as u16, modifiers: KeyModifiers::NONE };
+    h.tui.mouse(at(area.x + 2));
+    h.tui.anchor = Some(h.tui.cursor);
+    assert_eq!(h.tui.picked_lines(), Some((true, 50, 50)), "the deleted line, on the left");
+    h.tui.mouse(at(area.x + area.width - 5));
+    h.tui.anchor = Some(h.tui.cursor);
+    assert_eq!(h.tui.picked_lines(), Some((false, 50, 50)), "the added line, on the right");
+}
+
+#[test]
+fn expanding_folds() {
+    let mut h = Harness::open(repo());
+    h.show("a.txt");
+    h.settle("the whole file", |app| app.loaded.as_ref().is_some_and(|l| !l.diff.source.is_empty()));
+    h.frame();
+    // Lines 1-46 are hidden above the hunk, 54-100 after it.
+    assert_eq!(h.tui.app.layout.hidden, [46, 47]);
+    h.press(KeyCode::Char('g'));
+    assert_eq!(h.tui.app.layout.rows[h.tui.cursor], Row::Hunk(0));
+    assert!(h.screen().contains("show 20 more lines"), "{}", h.screen());
+    h.press(KeyCode::Char('e'));
+    assert_eq!(h.tui.app.layout.hidden, [26, 47]);
+    assert_eq!(h.tui.app.layout.rows[h.tui.cursor], Row::Hunk(0), "the cursor stays on the header");
+    h.press(KeyCode::Char('E'));
+    assert_eq!(h.tui.app.layout.hidden[0], 0);
+
+    // The fold after the last hunk opens downwards.
+    h.press(KeyCode::Char('G'));
+    assert_eq!(h.tui.app.layout.rows[h.tui.cursor], Row::Fold(1));
+    h.press(KeyCode::Char('e'));
+    assert_eq!(h.tui.app.layout.hidden[1], 27);
+    assert!(h.screen().contains("line 73"), "{}", h.screen());
+}
+
+#[test]
+fn filtering_files() {
+    let mut h = Harness::open(repo());
+    h.press(KeyCode::Char('/'));
+    h.typing("B.r");
+    assert_eq!(h.tui.app.visible_files().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["src/b.rs"]);
+    assert_eq!(h.selected(), "src/b.rs");
+    h.typing("q");
+    assert!(!h.tui.quit, "q is text while typing");
+    assert!(h.screen().contains("No files match"), "{}", h.screen());
+    h.press(KeyCode::Backspace);
+    h.press(KeyCode::Enter);
+    assert!(!h.tui.filtering);
+    assert_eq!(h.tui.app.filter, "B.r", "the filter stays");
+    h.press(KeyCode::Esc);
+    assert_eq!(h.tui.app.filter, "", "Esc clears it");
+    assert_eq!(h.tui.app.visible_files().len(), 3);
 }

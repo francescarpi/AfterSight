@@ -323,8 +323,17 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   the user's terminal): the request is written as usual, the agent is told to ask the user to
   run `aftersight tui` (the full path when this binary is not the one on the PATH), and an open
   TUI picks the request up on its next read of the repository.
-- Done so far: file list (TO REVIEW / REVIEWED), unified diff, scopes, marks, keys and mouse,
-  comments and the agent bar. Still to do: side by side (`v`), folds, the filter.
+- **Side by side** uses the same `diff::layout` rows (`Row::Pair`): the cursor's column, then
+  two halves around a `│`, each cut and padded to its width by display width (`unicode-width`,
+  so wide characters do not push the separator), with one horizontal scroll for both. A row
+  has a line on each half: comments go on the right one, or the left one after a click on
+  that half (`Tui::left`). `v` keeps the cursor on the same line. The view the app saved is
+  read at start (never written: `app.ron` is the app's).
+- **Folds**: `e` / `E` on a hunk header (or the bar after the last hunk) call
+  `App::expand_fold` like the window's buttons (`Up`, `Down` for the last fold, `All` when 20
+  or fewer are left); the cursor and the view stay on the header.
+- **Filter**: `/` types into `App::filter` (the sidebar's third header row); `↑`/`↓` move
+  between the files left, `Enter`/`Esc` stop typing and keep it, `Esc` afterwards clears it.
 
 ### Packaging
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,

@@ -83,6 +83,9 @@ itself once the agent knows how the review ended.
 | `Space`, `Ctrl+D` / `Ctrl+U`, `PageDown` / `PageUp` | Scroll by a page or half |
 | `h` / `l` (or `←` / `→`) | Scroll sideways |
 | `1` / `2` / `3`, `Tab` | Scope: All, Staged, Unstaged |
+| `v` | Toggle unified / side-by-side view |
+| `e` / `E` | On a hunk header: show 20 more unchanged lines / all of them |
+| `/` | Filter files (`↑`/`↓` move between them, `Enter` done, `Esc` later clears it) |
 | `r` | Mark the file as reviewed |
 | `V` | Pick lines from the cursor (move it to take more, `Esc` to cancel) |
 | `c` | Comment on the picked lines, or on the file |
@@ -91,9 +94,9 @@ itself once the agent knows how the review ended.
 | `Esc` | Close a comment (it is kept; an empty one is removed) |
 | `Ctrl+R`, `q` | Refresh, quit |
 
-The mouse scrolls the diff, picks files, and a drag over the diff picks lines. It needs a
-terminal with 24-bit color. For now it has only the unified view: side by side, folds and the
-filter come later.
+The mouse scrolls the diff, picks files, and a drag over the diff picks lines (side by side, on
+the half you click). It starts with the theme and view chosen in the app. It needs a terminal
+with 24-bit color.
 
 ### Keyboard shortcuts
 

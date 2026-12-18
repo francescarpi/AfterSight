@@ -11,8 +11,8 @@ turns that section into the next version and its release notes.
 - `aftersight tui` reviews in the terminal: the changed files, their diffs with the app's theme
   and syntax colors, the three scopes, the "reviewed" marks and the comments for a coding agent
   (on lines, on a file or on the whole change), with the agent's bar. Like the window, it closes
-  by itself once the agent knows how the review ended. Side by side, folds and the filter come
-  later.
+  by itself once the agent knows how the review ended. It has the unified and side-by-side views
+  (`v`), the unchanged lines between hunks (`e`, `E`) and the file filter (`/`).
 - Agents' reviews can go to the terminal instead of the window: choose it in the settings or
   with `aftersight review-in terminal`, or tell the agent. It then asks you to run
   `aftersight tui` instead of opening the window.

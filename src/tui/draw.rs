@@ -10,7 +10,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use super::Tui;
+use crate::app::ViewMode;
 use crate::diff::{self, LineKind, Row};
 use crate::git::{FileEntry, Scope};
 use crate::handoff::Lines;
@@ -210,6 +213,7 @@ fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
             Span::styled("━".repeat(filled), fg(if done == total && total > 0 { p.add } else { p.accent })),
             Span::styled("━".repeat(bar_w - filled), fg(p.border)),
         ]),
+        filter_line(tui, width),
     ];
     f.render_widget(Paragraph::new(header), head);
 
@@ -220,7 +224,7 @@ fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
     }
     let files = tui.app.visible_files();
     if files.is_empty() {
-        f.render_widget(message("No changes"), list);
+        f.render_widget(message(if tui.app.filter.is_empty() { "No changes" } else { "No files match" }), list);
         tui.list_rows.clear();
         tui.list_area = list;
         return;
@@ -259,6 +263,21 @@ fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
     f.render_widget(Paragraph::new(shown.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), list);
 }
 
+/// The file filter (`/`): what was typed, with a cursor while typing.
+fn filter_line(tui: &Tui, width: usize) -> Line<'static> {
+    let p = pal();
+    let filter = &tui.app.filter;
+    if !tui.filtering && filter.is_empty() {
+        return Line::styled(" / filter", fg(p.faint));
+    }
+    let shown = tail(filter, width.saturating_sub(5));
+    let mut spans = vec![Span::styled(" / ", fg(p.accent)), Span::styled(shown, fg(p.text))];
+    if tui.filtering {
+        spans.push(Span::styled("▏", fg(p.accent)));
+    }
+    Line::from(spans).style(Style::new().bg(c(if tui.filtering { p.selected } else { p.bg })))
+}
+
 fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
     let p = pal();
     let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
@@ -293,10 +312,13 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
         Span::styled(deleted, fg(p.del)),
     ]);
     f.render_widget(Paragraph::new(Line::from(title)), head);
+    let mut right = Vec::new();
     if app.reviews.is_reviewed(&file) {
-        let reviewed = Line::styled("✓ Reviewed ", fg(p.add).add_modifier(Modifier::BOLD));
-        f.render_widget(Paragraph::new(reviewed).alignment(Alignment::Right), head);
+        right.push(Span::styled("✓ Reviewed  ", fg(p.add).add_modifier(Modifier::BOLD)));
     }
+    let view = if app.view == ViewMode::Split { "Side by side " } else { "Unified " };
+    right.push(Span::styled(view, fg(p.muted)));
+    f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), head);
 
     let Some(loaded) = app.loaded.clone() else {
         if app.selected_at.elapsed() >= LOADING_AFTER {
@@ -347,7 +369,13 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
 
     let max_no = d.hunks.iter().flat_map(|h| &h.lines).flat_map(|l| [l.old_no, l.new_no]).flatten().max().unwrap_or(0);
     let digits = (max_no.max(d.source.len() as u32)).to_string().len().max(3);
-    let code_w = (body.width as usize).saturating_sub(gutter_w(digits));
+    let split = app.view == ViewMode::Split;
+    // Side by side: the cursor's column, then two halves around a separator.
+    let half = split.then(|| (body.width as usize).saturating_sub(2) / 2);
+    let code_w = match half {
+        Some(half) => half.saturating_sub(digits + 4),
+        None => (body.width as usize).saturating_sub(1 + 2 * digits + 5),
+    };
     let max_x = (d.max_chars + 1).saturating_sub(code_w) as f32;
     let offset_x = app.pending_hscroll.take().unwrap_or(app.scroll.offset_x).clamp(0.0, max_x);
     app.scroll.offset = offset as f32;
@@ -363,6 +391,7 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
         digits,
         skip: offset_x as usize,
         drafts: (app.handoff.drafts.iter().filter(|c| c.path == loaded.key.path)).filter_map(|c| c.lines.clone()).collect(),
+        half,
     };
     let lines: Vec<Line> = (layout.rows.iter().enumerate().skip(offset).take(height))
         .map(|(i, r)| {
@@ -377,11 +406,6 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), body);
-}
-
-/// Columns before the code: the cursor, two line numbers, the sign.
-fn gutter_w(digits: usize) -> usize {
-    1 + 2 * digits + 2 + 3
 }
 
 /// What the first column of a diff row shows.
@@ -403,6 +427,8 @@ struct Rows<'a> {
     skip: usize,
     /// The lines of the drafts on this file.
     drafts: Vec<Lines>,
+    /// Side by side: the width of each half; `None` in the unified view.
+    half: Option<usize>,
 }
 
 impl Rows<'_> {
@@ -426,7 +452,9 @@ impl Rows<'_> {
 
     fn row(&self, row: Row) -> Line<'static> {
         let p = pal();
-        let gutter = " ".repeat(gutter_w(self.digits) - 1);
+        let d = self.digits;
+        let gutter = " ".repeat(if self.half.is_some() { d + 4 } else { 2 * d + 5 });
+        let no = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
         match row {
             Row::Gap => Line::from(Span::raw(gutter)),
             Row::Hunk(h) => {
@@ -447,42 +475,69 @@ impl Rows<'_> {
             }
             Row::Line(h, l) => {
                 let line = self.diff.line((h, l));
-                self.code(line, line.old_no, line.new_no)
+                Line::from(self.code(line, format!("{:>d$} {:>d$} ", no(line.old_no), no(line.new_no)), None))
+                    .style(Style::new().bg(c(line_bg(line.kind))))
             }
-            Row::Source { old, new } => match self.diff.source.get(new as usize - 1) {
-                Some(line) => self.code(line, Some(old), Some(new)),
-                None => Line::default(),
-            },
-            // The terminal only has the unified view for now.
-            Row::Pair(old, new) => match new.or(old) {
-                Some(at) => {
-                    let line = self.diff.line(at);
-                    self.code(line, line.old_no, line.new_no)
+            Row::Source { old, new } => {
+                let Some(line) = self.diff.source.get(new as usize - 1) else { return Line::default() };
+                match self.half {
+                    Some(half) => self.halves(
+                        Some((line, format!("{old:>d$} "))),
+                        Some((line, format!("{new:>d$} "))),
+                        half,
+                    ),
+                    None => Line::from(self.code(line, format!("{old:>d$} {new:>d$} "), None)),
                 }
-                None => Line::default(),
-            },
+            }
+            Row::Pair(old, new) => {
+                let side = |at: Option<(usize, usize)>, left: bool| {
+                    at.map(|at| {
+                        let line = self.diff.line(at);
+                        (line, format!("{:>d$} ", no(if left { line.old_no } else { line.new_no })))
+                    })
+                };
+                self.halves(side(old, true), side(new, false), self.half.unwrap_or(40))
+            }
         }
     }
 
-    fn code(&self, line: &diff::Line, old_no: Option<u32>, new_no: Option<u32>) -> Line<'static> {
+    /// A side-by-side row: each half cut and padded to `half` cells.
+    fn halves(&self, left: Option<(&diff::Line, String)>, right: Option<(&diff::Line, String)>, half: usize) -> Line<'static> {
         let p = pal();
-        let (bg, gutter_bg, num, sign, sign_color) = match line.kind {
-            LineKind::Context => (p.bg, p.bg, p.faint, ' ', p.faint),
-            LineKind::Add => (p.add_bg, p.add_gutter, p.add_num, '+', p.add),
-            LineKind::Del => (p.del_bg, p.del_gutter, p.del_num, '-', p.del),
+        let mut spans = Vec::new();
+        for (i, side) in [left, right].into_iter().enumerate() {
+            if i == 1 {
+                spans.push(Span::styled("│", fg(p.border)));
+            }
+            match side {
+                Some((line, numbers)) => spans.extend(self.code(line, numbers, Some(half))),
+                None => spans.push(Span::styled(" ".repeat(half), Style::new().bg(c(p.tint(6))))),
+            }
+        }
+        Line::from(spans)
+    }
+
+    /// The gutter (`numbers`, then the sign) and the code of one line, each span with the
+    /// line's background. With a `width`, cut and padded to exactly that many cells.
+    fn code(&self, line: &diff::Line, numbers: String, width: Option<usize>) -> Vec<Span<'static>> {
+        let p = pal();
+        let bg = line_bg(line.kind);
+        let (gutter_bg, num, sign, sign_color) = match line.kind {
+            LineKind::Context => (p.bg, p.faint, ' ', p.faint),
+            LineKind::Add => (p.add_gutter, p.add_num, '+', p.add),
+            LineKind::Del => (p.del_gutter, p.del_num, '-', p.del),
         };
-        let no = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
-        let d = self.digits;
         // Comments: on the side the agent sees (deleted lines on the old one), with a mark
         // where each one ends.
         let old = line.kind == LineKind::Del;
-        let side_no = if old { old_no } else { new_no };
+        let side_no = if old { line.old_no } else { line.new_no };
         let on = |l: &&Lines| side_no.is_some_and(|n| l.covers(old, n, &line.text));
         let commented = self.drafts.iter().any(|l| on(&l));
         let ends = self.drafts.iter().any(|l| on(&l) && Some(l.end) == side_no);
-        let num_style = if commented { fg(p.accent).bg(c(gutter_bg)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(num)).bg(c(gutter_bg)) };
+        let num_style = if commented { fg(p.accent).add_modifier(Modifier::BOLD) } else { fg(num) };
         let sign = if ends { Span::styled(" ◆ ", fg(p.accent)) } else { Span::styled(format!(" {sign} "), fg(sign_color)) };
-        let mut spans = vec![Span::styled(format!("{:>d$} {:>d$} ", no(old_no), no(new_no)), num_style), sign];
+        let mut used = numbers.width() + 3;
+        let mut spans = vec![Span::styled(numbers, num_style.bg(c(gutter_bg))), sign.patch_style(Style::new().bg(c(bg)))];
 
         // The highlighted text, or the plain one if it has not been highlighted.
         let job = &line.job;
@@ -494,22 +549,46 @@ impl Rows<'_> {
                 .map(|s| (&job.text[s.byte_range.start.0..s.byte_range.end.0], s.format.color, s.format.background))
                 .collect()
         };
+        let room = width.map_or(usize::MAX, |w| w.saturating_sub(used));
         let mut skip = self.skip;
+        let (mut taken, mut full) = (0, false);
         for (text, color, background) in pieces {
-            let n = text.chars().count();
-            if skip >= n {
-                skip -= n;
-                continue;
+            let mut shown = String::new();
+            for ch in text.chars() {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let w = ch.width().unwrap_or(0);
+                if taken + w > room {
+                    full = true;
+                    break;
+                }
+                taken += w;
+                shown.push(ch);
             }
-            let shown: String = text.chars().skip(skip).collect();
-            skip = 0;
-            let mut style = fg(color);
-            if background != Color32::TRANSPARENT {
-                style = style.bg(c(background));
+            if !shown.is_empty() {
+                let background = if background == Color32::TRANSPARENT { bg } else { background };
+                spans.push(Span::styled(shown, fg(color).bg(c(background))));
             }
-            spans.push(Span::styled(shown, style));
+            if full {
+                break;
+            }
         }
-        Line::from(spans).style(Style::new().bg(c(bg)))
+        if let Some(width) = width {
+            used += taken;
+            spans.push(Span::styled(" ".repeat(width.saturating_sub(used)), Style::new().bg(c(bg))));
+        }
+        spans
+    }
+}
+
+fn line_bg(kind: LineKind) -> Color32 {
+    let p = pal();
+    match kind {
+        LineKind::Context => p.bg,
+        LineKind::Add => p.add_bg,
+        LineKind::Del => p.del_bg,
     }
 }
 
@@ -523,8 +602,18 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
             let key = |k: &str, what: &str| {
                 [Span::styled(format!(" {k}"), fg(p.text)), Span::styled(format!(" {what} "), fg(p.muted))]
             };
+            // Lines still hidden in the fold whose header the cursor is on.
+            let hidden = match tui.app.layout.rows.get(tui.cursor) {
+                Some(Row::Hunk(g) | Row::Fold(g)) => tui.app.layout.hidden.get(*g).copied().unwrap_or(0),
+                _ => 0,
+            };
+            let more = format!("show {} more lines", hidden.min(diff::EXPAND_STEP));
             let keys = if tui.app.comment.is_some() {
                 vec![key("Esc", "done"), key("Enter", "new line")]
+            } else if tui.filtering {
+                vec![key("↑/↓", "file"), key("Enter", "done"), key("Ctrl+U", "clear")]
+            } else if hidden > 0 {
+                vec![key("e", &more), key("E", "show all"), key("j/k", "line")]
             } else if tui.list.is_some() {
                 vec![key("j/k", "move"), key("Enter", "edit"), key("Esc", "close")]
             } else if tui.anchor.is_some() {
@@ -536,6 +625,8 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
                     key("h/l", "sideways"),
                     key("1-3", "scope"),
                     key("r", "reviewed"),
+                    key("v", "view"),
+                    key("/", "filter"),
                     key("V", "pick lines"),
                     key("c", "comment"),
                     key("q", "quit"),
