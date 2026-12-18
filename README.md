@@ -76,6 +76,12 @@ files to review and reviewed, the diff with its syntax colors, and the same mark
 (they are shared with the app). It works with coding agents just like the window, and closes by
 itself once the agent knows how the review ended.
 
+It is the same `aftersight` binary as the app's. To use only the terminal, each release also has
+the binary by itself (`aftersight-cli-<version>-macos-arm64.zip`, Apple Silicon): unzip it
+somewhere on your `PATH`, such as `~/.local/bin`. Either way it looks for new versions like the
+app does, and a bar tells you when there is one: `U` downloads it, and `U` again puts it in
+place and starts it with the same review open.
+
 | Key | Action |
 |---|---|
 | `n` / `p` | Next / previous file |
@@ -94,6 +100,7 @@ itself once the agent knows how the review ended.
 | `Esc` | Close a comment (it is kept; an empty one is removed) |
 | `s` | Reduce the sidebar to the progress and a mark per file, or expand it |
 | `t` | Theme: try them with `j`/`k`, keep one with `Enter` |
+| `U` | Update AfterSight, when a new version is out |
 | `?` | Every key |
 | `Ctrl+R`, `q` | Refresh, quit |
 

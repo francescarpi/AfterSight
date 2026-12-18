@@ -18,6 +18,7 @@ use crate::diff::{self, LineKind, Row};
 use crate::git::{FileEntry, Scope};
 use crate::handoff::Lines;
 use crate::theme::{self, pal};
+use crate::update::{self, State};
 
 /// The selected diff shows "Loading…" only after this long, to avoid flicker.
 const LOADING_AFTER: Duration = Duration::from_millis(150);
@@ -46,14 +47,19 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
     let area = f.area();
     f.render_widget(Block::new().style(Style::new().bg(c(p.bg)).fg(c(p.text))), area);
     let bar = crate::ui::handoff::bar_text(&tui.app);
-    let [top, agent, body, status] = Layout::vertical([
+    let notice = update_notice(&tui.updates.state);
+    let [top, update, agent, body, status] = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(notice.is_some().into()),
         Constraint::Length(bar.is_some().into()),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
     .areas(area);
     top_bar(tui, f, top);
+    if let Some((text, key)) = notice {
+        update_bar(f, update, text, key);
+    }
     if let Some((title, detail)) = bar {
         agent_bar(tui, f, agent, title, detail);
     }
@@ -81,6 +87,29 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
 }
 
 /// An agent is waiting, or there are comments for one.
+/// What the update bar says, and what `U` does then; `None` hides it.
+fn update_notice(state: &State) -> Option<(String, Option<&'static str>)> {
+    Some(match state {
+        State::Available(r) => (format!("AfterSight {} is out", r.version), Some("download it")),
+        State::Downloading(r) => (format!("Downloading AfterSight {}…", r.version), None),
+        State::Ready(r) => (format!("AfterSight {} is ready", r.version), Some("restart with it")),
+        State::Installing(r) | State::Installed(r) => (format!("Installing AfterSight {}…", r.version), None),
+        State::Failed(e, release) => (format!("Could not update: {e}"), Some(if release.is_some() { "try again" } else { "look again" })),
+        State::Updated => (format!("Updated to AfterSight {}", update::CURRENT), None),
+        State::Idle | State::Checking | State::UpToDate => return None,
+    })
+}
+
+fn update_bar(f: &mut Frame, area: Rect, text: String, key: Option<&str>) {
+    let p = pal();
+    f.render_widget(Block::new().style(Style::new().bg(c(p.add.gamma_multiply(0.18)))), area);
+    let left = Line::from(vec![Span::styled(" ↑ ", fg(p.add)), Span::styled(text, fg(p.text).add_modifier(Modifier::BOLD))]);
+    let right = key.map_or_else(Line::default, |what| {
+        Line::from(vec![Span::styled("U", fg(p.text)), Span::styled(format!(" {what} "), fg(p.muted))])
+    });
+    left_and_right(f, area, left, right);
+}
+
 fn agent_bar(tui: &Tui, f: &mut Frame, area: Rect, title: String, detail: String) {
     let p = pal();
     f.render_widget(Block::new().style(Style::new().bg(c(p.accent.gamma_multiply(0.18)))), area);
@@ -877,6 +906,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("Other", &[
         ("t", "theme"),
+        ("U", "update AfterSight, when a new version is out"),
         ("Ctrl+R", "read the repository again"),
         ("?", "this help"),
         ("q, Ctrl+C", "quit"),

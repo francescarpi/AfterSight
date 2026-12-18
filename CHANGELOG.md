@@ -17,6 +17,9 @@ turns that section into the next version and its release notes.
 - Agents' reviews can go to the terminal instead of the window: choose it in the settings or
   with `aftersight review-in terminal`, or tell the agent. It then asks you to run
   `aftersight tui` instead of opening the window.
+- Each release also has the `aftersight` binary by itself, for using only the terminal. It
+  updates itself like the app: `aftersight tui` shows when a new version is out, and `U`
+  installs it.
 
 ## 0.5.0 - 2026-12-17
 

@@ -25,6 +25,7 @@ use crate::diff::{EXPAND_STEP, Expand, LineKind, Row};
 use crate::git::Scope;
 use crate::handoff::Comment;
 use crate::theme;
+use crate::update::{self, State, Target, Updates};
 use crate::worker::DiffKey;
 use editor::TextBox;
 
@@ -84,6 +85,11 @@ pub struct Tui {
     themes: Option<ThemePicker>,
     /// Where the terminal's own choices are saved (the theme); `None` saves nothing (tests).
     prefs: Option<PathBuf>,
+    /// New versions of what is running (`U` installs one), looked for if `check_updates`.
+    pub updates: Updates,
+    check_updates: bool,
+    /// An update is in place: quit and start it.
+    restart: bool,
     quit: bool,
 }
 
@@ -114,12 +120,18 @@ impl Tui {
             help: None,
             themes: None,
             prefs: None,
+            updates: Updates::with(None, Arc::new(|| {})),
+            check_updates: false,
+            restart: false,
             quit: false,
         }
     }
 
     /// One key press.
     pub fn key(&mut self, key: KeyEvent) {
+        if self.updates.state == State::Updated {
+            self.updates.state = State::Idle;
+        }
         if key.kind == KeyEventKind::Release {
             return;
         }
@@ -181,6 +193,7 @@ impl Tui {
             }
             KeyCode::Char('s') => self.set_sidebar(!self.app.sidebar_open),
             KeyCode::Char('?') => self.help = Some(0),
+            KeyCode::Char('U') => self.update(),
             KeyCode::Char('t') => {
                 let selected = theme::PALETTES.iter().position(|p| p.id == theme::pal().id).unwrap_or(0);
                 self.themes = Some(ThemePicker { selected, before: theme::pal().id });
@@ -335,6 +348,20 @@ impl Tui {
         }
         let id = theme::PALETTES[picker.selected].id;
         self.set_theme(id);
+    }
+
+    /// The next step of an update: download the new version, then put it in place (and restart).
+    fn update(&mut self) {
+        match self.updates.state.clone() {
+            State::Available(_) => self.updates.download(),
+            State::Ready(_) => self.updates.install(),
+            State::Failed(_, Some(release)) => {
+                self.updates.state = State::Available(release);
+                self.updates.download();
+            }
+            State::Failed(_, None) | State::UpToDate | State::Idle => self.updates.check(true),
+            _ => {}
+        }
     }
 
     /// The whole sidebar, or the narrow strip with the progress and a mark per file.
@@ -492,6 +519,12 @@ impl Tui {
     /// Apply the background threads' news and draw.
     pub fn draw(&mut self, frame: &mut ratatui::Frame) {
         self.app.poll();
+        self.updates.tick(self.check_updates);
+        // In place: start it, unless a comment is being written.
+        if matches!(self.updates.state, State::Installed(_)) && self.text.is_none() {
+            self.restart = true;
+            self.quit = true;
+        }
         self.app.update_layout();
         match &self.app.comment {
             Some(editor) if self.text.is_none() => self.text = Some(TextBox::new(&editor.comment.text)),
@@ -543,6 +576,8 @@ fn read_prefs(dir: Option<&Path>) -> serde_json::Value {
 struct Start {
     view: ViewMode,
     sidebar_open: bool,
+    /// The app's setting: look for new versions by itself.
+    check_updates: bool,
 }
 
 /// The theme, the diff view and the sidebar: the terminal's own choice of each, or else the
@@ -558,6 +593,7 @@ fn load_settings(dir: Option<&Path>) -> Start {
     Start {
         view: pick("view").iter().find_map(|v| ViewMode::from_key(v)).unwrap_or(ViewMode::Unified),
         sidebar_open: pick("sidebar_open").first().is_none_or(|v| v != "false"),
+        check_updates: pick("check_updates").first().is_none_or(|v| v != "false"),
     }
 }
 
@@ -574,6 +610,12 @@ pub fn run(path: &Path) -> Result<(), String> {
     }
     let mut tui = Tui::new(app);
     tui.prefs = prefs;
+    let wake = tx.clone();
+    tui.updates = Updates::with(Target::of_this(), Arc::new(move || drop(wake.send(Msg::Wake))));
+    tui.check_updates = start.check_updates;
+    if std::env::var(UPDATED_FROM).is_ok_and(|v| v != update::CURRENT) {
+        tui.updates.state = State::Updated;
+    }
 
     let mut terminal = ratatui::init();
     let _ = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
@@ -614,7 +656,31 @@ pub fn run(path: &Path) -> Result<(), String> {
     if tui.app.finished {
         println!("The agent knows how the review ended.");
     }
-    result.map_err(|e| e.to_string())
+    result.map_err(|e| e.to_string())?;
+    if tui.restart {
+        return restart(&tui.updates);
+    }
+    Ok(())
+}
+
+/// Set for the new version started after an update: the version it replaced.
+const UPDATED_FROM: &str = "AFTERSIGHT_UPDATED_FROM";
+
+/// Start the version just put in place, with the same arguments, in this process.
+fn restart(updates: &Updates) -> Result<(), String> {
+    let binary = updates.binary().ok_or("nothing was updated")?;
+    let mut command = std::process::Command::new(&binary);
+    command.args(std::env::args_os().skip(1)).env(UPDATED_FROM, update::CURRENT);
+    #[cfg(unix)]
+    {
+        let error = std::os::unix::process::CommandExt::exec(&mut command);
+        Err(format!("could not start {}: {error}", binary.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(|e| e.to_string())?;
+        std::process::exit(status.code().unwrap_or(1))
+    }
 }
 
 #[cfg(test)]

@@ -355,20 +355,27 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - **Releases are made on the maintainer's Mac** with `scripts/release.sh`, not in GitHub
   Actions, so the certificate and the notarizing credentials (a `notarytool` keychain profile
   called `aftersight`) never leave it. Nothing is committed or pushed until the app is
-  built, signed and notarized, and the script asks before publishing. The asset is
-  `AfterSight-<version>-macos-arm64.zip`: only for Apple Silicon, for now (0.2.0 also had
-  Intel, and its asset has no `-arm64`).
-- **Updates** (`update.rs`): GitHub's latest release is read at start and every 24 h, only by an
-  app running from its bundle (not `cargo run`), and never installed without a click. Two
-  clicks: one downloads and checks it, the other ("Close and install") installs it and
-  restarts. Made with
+  built, signed and notarized, and the script asks before publishing. The assets are
+  `AfterSight-<version>-macos-arm64.zip` (the app) and `aftersight-cli-<version>-macos-arm64.zip`
+  (the same binary by itself, signed with the app's identifier `dev.aftersight.app` and
+  notarized, without a ticket inside: a bare binary cannot hold one). Only for Apple Silicon, for
+  now (0.2.0 also had Intel, and its asset has no `-arm64`).
+- **Updates** (`update.rs`): GitHub's latest release is read at start and every 24 h, and never
+  installed without a click. Two clicks: one downloads and checks it, the other ("Close and
+  install") installs it and restarts. What is updated is what runs (`update::Target`): the
+  bundle when the binary is inside one (links are followed), or else the binary by itself. Not a
+  `cargo` build (`target/debug`, `target/release`), nor one that `cargo install` or Homebrew
+  manage. The window and the terminal (`U` twice, then it `exec`s the new binary with the same
+  arguments and `AFTERSIGHT_UPDATED_FROM`) share the code. Made with
   macOS's own `curl`, `ditto` and `codesign` instead of Sparkle or an HTTP crate.
   - The check that matters is the signature (`SIGNED_BY_US`: our bundle id and Developer ID
     team), plus the version it reports. A new certificate from another team would lock
     installed apps out of updates.
-  - It looks for the asset `AfterSight-<version>-macos-arm64.zip`: do not rename it.
-  - The new app is unpacked next to the old one (`.AfterSight-update`, removed when the app closes
-    or starts), checked again and swapped with two renames, undone on failure.
+  - It looks for the asset `AfterSight-<version>-macos-arm64.zip`, or
+    `aftersight-cli-<version>-macos-arm64.zip` for the binary by itself: do not rename them.
+  - The new copy is unpacked next to the old one (`.AfterSight-update` or `.aftersight-update`,
+    removed when the app closes or starts), checked again and swapped with two renames, undone
+    on failure.
     MCP servers already running keep the old binary until their agent restarts.
   - To restart, `Shell` saves the open repositories (`reopen_repos`) and closes; a small shell
     script waits for the process to end and opens the app. It waits for a comment being written.

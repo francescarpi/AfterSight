@@ -569,3 +569,21 @@ fn reducing_the_sidebar() {
     assert!(h.tui.app.sidebar_open && h.tui.filtering);
     assert!(super::load_settings(Some(dir.path())).sidebar_open);
 }
+
+#[test]
+fn the_update_bar_says_what_u_does() {
+    use crate::update::State;
+    let mut h = Harness::open(repo());
+    assert!(!h.screen().contains("AfterSight 9.9.9"));
+    h.tui.updates.state = State::Failed("could not reach GitHub".into(), None);
+    h.frame();
+    let screen = h.screen();
+    assert!(screen.contains("Could not update: could not reach GitHub") && screen.contains("U look again"), "{screen}");
+    h.tui.updates.state = State::Updated;
+    h.frame();
+    assert!(h.screen().contains(&format!("Updated to AfterSight {}", crate::update::CURRENT)));
+    // Gone at the next key.
+    h.press(KeyCode::Char('j'));
+    assert_eq!(h.tui.updates.state, State::Idle);
+    assert!(!h.screen().contains("Updated to"));
+}

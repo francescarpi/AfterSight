@@ -4,6 +4,9 @@
 //! is signed by us. Then it waits until the user asks again to put it in place of the running
 //! app and restart. The tools are the ones
 //! that come with macOS: `curl`, `ditto` and `codesign`.
+//!
+//! What is updated is what is running (`Target`): the whole app when this binary is inside
+//! `AfterSight.app`, or the binary alone when it was installed by itself (for the terminal).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,6 +15,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use serde_json::Value;
+
+use crate::worker::Waker;
 
 const LATEST: &str = "https://api.github.com/repos/francescarpi/aftersight/releases/latest";
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -51,29 +56,109 @@ pub enum State {
     Updated,
 }
 
+/// What gets updated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// `AfterSight.app`, with this binary inside.
+    App(PathBuf),
+    /// This binary, installed by itself (for the terminal version).
+    Binary(PathBuf),
+}
+
+impl Target {
+    /// What is running, if it can be updated: not a build of `cargo` (in `target/debug` or
+    /// `target/release`), nor one that `cargo install` or Homebrew look after, nor on systems
+    /// without releases. Links are followed, so a link to
+    /// the app's binary updates the app and stays a link.
+    pub fn of_this() -> Option<Self> {
+        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+        cfg!(all(target_os = "macos", target_arch = "aarch64")).then(|| Self::of(&exe)).flatten()
+    }
+
+    fn of(exe: &Path) -> Option<Self> {
+        if let Some(bundle) = crate::cli::bundle_of(exe) {
+            return Some(Target::App(bundle.to_owned()));
+        }
+        let dir = exe.parent()?;
+        let built = dir.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "target"));
+        let managed = dir.ends_with(".cargo/bin") || exe.components().any(|c| c.as_os_str() == "Cellar");
+        (!built && !managed).then(|| Target::Binary(exe.to_owned()))
+    }
+
+    /// The file or folder replaced.
+    fn path(&self) -> &Path {
+        match self {
+            Target::App(p) | Target::Binary(p) => p,
+        }
+    }
+
+    /// The release asset with it.
+    fn asset(&self, version: &str) -> String {
+        match self {
+            Target::App(_) => format!("AfterSight-{version}-macos-arm64.zip"),
+            Target::Binary(_) => format!("aftersight-cli-{version}-macos-arm64.zip"),
+        }
+    }
+
+    /// Where a download waits to be installed. Next to what it replaces: moving it into place
+    /// is then a rename, all or nothing.
+    fn staging(&self) -> PathBuf {
+        match self {
+            Target::App(p) => p.with_file_name(".AfterSight-update"),
+            Target::Binary(p) => p.with_file_name(".aftersight-update"),
+        }
+    }
+
+    /// The downloaded copy, inside `staging`.
+    fn staged(&self) -> PathBuf {
+        match self {
+            Target::App(_) => self.staging().join("new/AfterSight.app"),
+            Target::Binary(_) => self.staging().join("new/aftersight"),
+        }
+    }
+
+    /// The binary that runs, inside what is replaced.
+    fn binary(&self, at: &Path) -> PathBuf {
+        match self {
+            Target::App(_) => at.join("Contents/MacOS/aftersight"),
+            Target::Binary(_) => at.to_owned(),
+        }
+    }
+}
+
 pub struct Updates {
     pub state: State,
-    /// The app on disk; `None` when there is nothing to update (`cargo run`, other systems).
-    bundle: Option<PathBuf>,
+    /// What is updated; `None` when there is nothing to update (`cargo run`, other systems).
+    target: Option<Target>,
     next_check: Instant,
     /// The answer of the thread at work.
     work: Option<mpsc::Receiver<State>>,
-    ctx: egui::Context,
+    wake: Waker,
 }
 
 impl Updates {
     pub fn new(ctx: &egui::Context) -> Self {
-        let bundle = std::env::current_exe().ok().and_then(|exe| crate::cli::bundle_of(&exe).map(Path::to_owned));
+        let ctx = ctx.clone();
+        Self::with(Target::of_this(), std::sync::Arc::new(move || ctx.request_repaint()))
+    }
+
+    /// Updates of `target`, for any frontend: `wake` is called when an answer arrives.
+    pub fn with(target: Option<Target>, wake: Waker) -> Self {
         // Downloaded by a run that ended without installing it.
-        if let Some(bundle) = &bundle {
-            let _ = std::fs::remove_dir_all(staging(bundle));
+        if let Some(target) = &target {
+            let _ = std::fs::remove_dir_all(target.staging());
         }
-        Updates { state: State::Idle, bundle, next_check: Instant::now(), work: None, ctx: ctx.clone() }
+        Updates { state: State::Idle, target, next_check: Instant::now(), work: None, wake }
     }
 
     /// Whether this copy of the app can be updated.
     pub fn possible(&self) -> bool {
-        self.bundle.is_some()
+        self.target.is_some()
+    }
+
+    /// The binary to run after an update: the one in place of this one.
+    pub fn binary(&self) -> Option<PathBuf> {
+        self.target.as_ref().map(|t| t.binary(t.path()))
     }
 
     /// Take the answers, and look for updates when it is time (if `automatic`).
@@ -97,7 +182,8 @@ impl Updates {
         if asked {
             self.state = State::Checking;
         }
-        self.start(move || match latest() {
+        let target = self.target.clone().expect("checked above");
+        self.start(move || match latest(&target) {
             Ok(Some(release)) => State::Available(release),
             Ok(None) if asked => State::UpToDate,
             Err(e) if asked => State::Failed(e, None),
@@ -107,10 +193,10 @@ impl Updates {
 
     /// Download the release on offer.
     pub fn download(&mut self) {
-        let (State::Available(release), Some(bundle), None) = (&self.state, &self.bundle, &self.work) else { return };
-        let (release, bundle) = (release.clone(), bundle.clone());
+        let (State::Available(release), Some(target), None) = (&self.state, &self.target, &self.work) else { return };
+        let (release, target) = (release.clone(), target.clone());
         self.state = State::Downloading(release.clone());
-        self.start(move || match download(&release, &bundle) {
+        self.start(move || match download(&release, &target) {
             Ok(()) => State::Ready(release),
             Err(e) => State::Failed(e, Some(release)),
         });
@@ -118,10 +204,10 @@ impl Updates {
 
     /// Install the downloaded release; the app restarts right after.
     pub fn install(&mut self) {
-        let (State::Ready(release), Some(bundle), None) = (&self.state, &self.bundle, &self.work) else { return };
-        let (release, bundle) = (release.clone(), bundle.clone());
+        let (State::Ready(release), Some(target), None) = (&self.state, &self.target, &self.work) else { return };
+        let (release, target) = (release.clone(), target.clone());
         self.state = State::Installing(release.clone());
-        self.start(move || match install(&release, &bundle) {
+        self.start(move || match install(&release, &target) {
             Ok(()) => State::Installed(release),
             Err(e) => State::Failed(e, Some(release)),
         });
@@ -129,29 +215,39 @@ impl Updates {
 
     fn start(&mut self, job: impl FnOnce() -> State + Send + 'static) {
         let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
+        let wake = self.wake.clone();
         std::thread::spawn(move || {
             let _ = tx.send(job());
-            ctx.request_repaint();
+            wake();
         });
         self.work = Some(rx);
     }
 
     /// Open the app again once this process has ended.
     pub fn reopen_after_exit(&self) {
-        let Some(bundle) = &self.bundle else { return };
-        let script = "pid=$1; shift; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done; exec open -n \"$@\"";
+        let Some(target) = &self.target else { return };
+        let script = "pid=$1; shift; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done; exec \"$@\"";
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script, "sh", &std::process::id().to_string()]);
-        // Tests run with their own settings and socket: the new app must get them too.
-        if cfg!(debug_assertions) {
-            for name in ["HOME", "AFTERSIGHT_SOCKET"] {
-                if let Ok(value) = std::env::var(name) {
-                    command.arg("--env").arg(format!("{name}={value}"));
+        match target {
+            Target::App(bundle) => {
+                command.args(["open", "-n"]);
+                // Tests run with their own settings and socket: the new app must get them too.
+                if cfg!(debug_assertions) {
+                    for name in ["HOME", "AFTERSIGHT_SOCKET"] {
+                        if let Ok(value) = std::env::var(name) {
+                            command.arg("--env").arg(format!("{name}={value}"));
+                        }
+                    }
                 }
+                command.arg(bundle);
+            }
+            // The binary by itself; with no path, it opens the repositories saved to reopen.
+            Target::Binary(binary) => {
+                command.arg(binary);
             }
         }
-        command.arg(bundle).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // Its own process group: it must outlive us.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -162,30 +258,30 @@ impl Updates {
 impl Drop for Updates {
     /// Closed without installing what was downloaded.
     fn drop(&mut self) {
-        if let Some(bundle) = &self.bundle {
-            let _ = std::fs::remove_dir_all(staging(bundle));
+        if let Some(target) = &self.target {
+            let _ = std::fs::remove_dir_all(target.staging());
         }
     }
 }
 
-/// The latest release, if it is newer than this app and has a download for it.
-fn latest() -> Result<Option<Release>, String> {
+/// The latest release, if it is newer than this app and has a download for `target`.
+fn latest(target: &Target) -> Result<Option<Release>, String> {
     let url = match std::env::var("AFTERSIGHT_RELEASES") {
         Ok(url) if cfg!(debug_assertions) => url,
         _ => LATEST.to_owned(),
     };
     let json = run(curl(&url).args(["--max-time", "30"]), "could not reach GitHub")?;
-    parse(&json, CURRENT)
+    parse(&json, CURRENT, target)
 }
 
-fn parse(json: &str, current: &str) -> Result<Option<Release>, String> {
+fn parse(json: &str, current: &str, target: &Target) -> Result<Option<Release>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("unexpected answer from GitHub: {e}"))?;
     let tag = v["tag_name"].as_str().ok_or("unexpected answer from GitHub: no version")?;
     let version = tag.strip_prefix('v').unwrap_or(tag);
     if !newer(version, current) {
         return Ok(None);
     }
-    let name = format!("AfterSight-{version}-macos-arm64.zip");
+    let name = target.asset(version);
     let asset = v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == name.as_str());
     // Released, but not for this system (or still uploading).
     let Some(download) = asset.and_then(|a| a["browser_download_url"].as_str()) else { return Ok(None) };
@@ -205,57 +301,49 @@ fn newer(version: &str, than: &str) -> bool {
     matches!((numbers(version), numbers(than)), (Some(a), Some(b)) if a > b)
 }
 
-/// Where a download waits to be installed. Next to the app: moving it into place is then a
-/// rename, all or nothing.
-fn staging(bundle: &Path) -> PathBuf {
-    bundle.with_file_name(".AfterSight-update")
-}
-
-/// The downloaded app, inside `staging`.
-fn staged_app(dir: &Path) -> PathBuf {
-    dir.join("new/AfterSight.app")
-}
-
-/// Download `release` next to `bundle` and check it. If anything fails, nothing is left.
-fn download(release: &Release, bundle: &Path) -> Result<(), String> {
-    let dir = staging(bundle);
+/// Download `release` next to what `target` replaces and check it. If anything fails, nothing
+/// is left.
+fn download(release: &Release, target: &Target) -> Result<(), String> {
+    let dir = target.staging();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir(&dir).map_err(|e| format!("cannot write in {}: {e}", dir.with_file_name("").display()))?;
-    let zip = dir.join("app.zip");
+    let zip = dir.join("download.zip");
     let result = run(curl(&release.download).args(["--max-time", "900", "--output"]).arg(&zip), "could not download it")
         .and_then(|_| run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(dir.join("new")), "could not unpack it"))
-        .and_then(|_| check(&staged_app(&dir), release));
+        .and_then(|_| check(&target.staged(), target, release));
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&dir);
     }
     result
 }
 
-/// Replace `bundle` with the app downloaded before. If anything fails, `bundle` stays as it was.
-fn install(release: &Release, bundle: &Path) -> Result<(), String> {
-    let dir = staging(bundle);
-    let new = staged_app(&dir);
+/// Replace what `target` is with the copy downloaded before. If anything fails, it stays as
+/// it was.
+fn install(release: &Release, target: &Target) -> Result<(), String> {
+    let dir = target.staging();
+    let new = target.staged();
     // Again: it may have been waiting for days.
-    let result = check(&new, release).and_then(|_| swap(&new, bundle, &dir.join("old.app")));
+    let result = check(&new, target, release).and_then(|_| swap(&new, target.path(), &dir.join("old")));
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
-/// Whether `app` is signed by us and is the version of `release`.
-fn check(app: &Path, release: &Release) -> Result<(), String> {
+/// Whether `new` (the app or the binary) is signed by us and is the version of `release`.
+fn check(new: &Path, target: &Target, release: &Release) -> Result<(), String> {
     run(
-        Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", SIGNED_BY_US]).arg(app),
+        Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", SIGNED_BY_US]).arg(new),
         "the download is not signed by AfterSight's developer",
     )?;
     // Signed by us, but is it what the release says? Also proves that it runs here.
-    let version = run(Command::new(app.join("Contents/MacOS/aftersight")).arg("--version"), "the new version does not run")?;
+    let version = run(Command::new(target.binary(new)).arg("--version"), "the new version does not run")?;
     if version.trim() != format!("aftersight {}", release.version) {
         return Err(format!("the download is not version {} but \"{}\"", release.version, version.trim()));
     }
     Ok(())
 }
 
-/// Put `new` where `bundle` is, which goes to `old`; undone if the second half fails.
+/// Put `new` where `bundle` (the app or the binary) is, which goes to `old`; undone if the
+/// second half fails.
 fn swap(new: &Path, bundle: &Path, old: &Path) -> Result<(), String> {
     let failed = |e| format!("could not replace {}: {e}", bundle.display());
     std::fs::rename(bundle, old).map_err(failed)?;
@@ -302,13 +390,34 @@ mod tests {
         let json = |asset: &str| {
             format!(r#"{{"tag_name":"v0.3.0","html_url":"https://p","assets":[{{"name":"{asset}","browser_download_url":"https://d"}}]}}"#)
         };
+        let app = Target::App("/Applications/AfterSight.app".into());
+        let binary = Target::Binary("/usr/local/bin/aftersight".into());
         let ours = json("AfterSight-0.3.0-macos-arm64.zip");
         let release = Release { version: "0.3.0".into(), page: "https://p".into(), download: "https://d".into() };
-        assert_eq!(parse(&ours, "0.2.0"), Ok(Some(release)));
-        assert_eq!(parse(&ours, "0.3.0"), Ok(None));
-        assert_eq!(parse(&json("AfterSight-0.3.0-linux.tar.gz"), "0.2.0"), Ok(None));
-        assert!(parse("<html>", "0.2.0").is_err());
-        assert!(parse(r#"{"message":"rate limit"}"#, "0.2.0").is_err());
+        assert_eq!(parse(&ours, "0.2.0", &app), Ok(Some(release.clone())));
+        assert_eq!(parse(&ours, "0.3.0", &app), Ok(None));
+        assert_eq!(parse(&ours, "0.2.0", &binary), Ok(None), "the app is not the binary");
+        assert_eq!(parse(&json("aftersight-cli-0.3.0-macos-arm64.zip"), "0.2.0", &binary), Ok(Some(release)));
+        assert_eq!(parse(&json("AfterSight-0.3.0-linux.tar.gz"), "0.2.0", &app), Ok(None));
+        assert!(parse("<html>", "0.2.0", &app).is_err());
+        assert!(parse(r#"{"message":"rate limit"}"#, "0.2.0", &app).is_err());
+    }
+
+    #[test]
+    fn what_is_updated() {
+        assert_eq!(
+            Target::of(Path::new("/Applications/AfterSight.app/Contents/MacOS/aftersight")),
+            Some(Target::App("/Applications/AfterSight.app".into()))
+        );
+        assert_eq!(Target::of(Path::new("/Users/me/.local/bin/aftersight")), Some(Target::Binary("/Users/me/.local/bin/aftersight".into())));
+        for built in [
+            "/code/aftersight/target/debug/aftersight",
+            "/code/aftersight/target/release/aftersight",
+            "/Users/me/.cargo/bin/aftersight",
+            "/opt/homebrew/Cellar/aftersight/0.6.0/bin/aftersight",
+        ] {
+            assert_eq!(Target::of(Path::new(built)), None, "{built}");
+        }
     }
 
     /// An app that anybody could have made is not installed, and the one there stays.
@@ -323,6 +432,7 @@ mod tests {
             exe
         };
         let installed = dir.path().join("Apps/AfterSight.app");
+        let target = Target::App(installed.clone());
         let exe = app(&installed, "old");
         let fake = dir.path().join("AfterSight.app");
         app(&fake, "aftersight 9.9.9");
@@ -334,15 +444,35 @@ mod tests {
             page: String::new(),
             download: format!("file://{}", file.display()),
         };
-        let error = download(&release(&zip), &installed).unwrap_err();
+        let error = download(&release(&zip), &target).unwrap_err();
         assert!(error.contains("not signed"), "{error}");
         // Nor one changed after it was downloaded.
-        app(&staged_app(&staging(&installed)), "aftersight 9.9.9");
-        let error = install(&release(&zip), &installed).unwrap_err();
+        app(&target.staged(), "aftersight 9.9.9");
+        let error = install(&release(&zip), &target).unwrap_err();
         assert!(error.contains("not signed"), "{error}");
-        let error = download(&release(&dir.path().join("missing.zip")), &installed).unwrap_err();
+        let error = download(&release(&dir.path().join("missing.zip")), &target).unwrap_err();
         assert!(error.contains("could not download"), "{error}");
         assert!(std::fs::read_to_string(exe).unwrap().contains("old"));
+        assert_eq!(std::fs::read_dir(installed.parent().unwrap()).unwrap().count(), 1, "nothing left behind");
+    }
+
+    /// The same for a binary installed by itself.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn refuses_a_binary_that_is_not_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("bin/aftersight");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, "old").unwrap();
+        let fake = dir.path().join("aftersight");
+        std::fs::write(&fake, "#!/bin/sh\necho aftersight 9.9.9\n").unwrap();
+        let zip = dir.path().join("cli.zip");
+        run(Command::new("/usr/bin/ditto").args(["-c", "-k"]).arg(&fake).arg(&zip), "zip").unwrap();
+        let release = Release { version: "9.9.9".into(), page: String::new(), download: format!("file://{}", zip.display()) };
+        let target = Target::Binary(installed.clone());
+        let error = download(&release, &target).unwrap_err();
+        assert!(error.contains("not signed"), "{error}");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), "old");
         assert_eq!(std::fs::read_dir(installed.parent().unwrap()).unwrap().count(), 1, "nothing left behind");
     }
 
