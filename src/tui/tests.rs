@@ -499,7 +499,7 @@ fn choosing_a_theme() {
     assert_ne!(crate::theme::pal().id, first);
     h.press(KeyCode::Esc);
     assert_eq!(crate::theme::pal().id, first);
-    assert!(!dir.path().join(super::THEME_FILE).exists());
+    assert!(!dir.path().join(super::PREFS_FILE).exists());
 
     // Enter keeps it, and the next start uses it.
     h.press(KeyCode::Char('t'));
@@ -508,9 +508,29 @@ fn choosing_a_theme() {
     let chosen = crate::theme::pal().id;
     h.press(KeyCode::Enter);
     assert!(h.tui.themes.is_none());
-    assert_eq!(std::fs::read_to_string(dir.path().join(super::THEME_FILE)).unwrap(), chosen);
+    assert_eq!(super::read_prefs(Some(dir.path()))["theme"], chosen);
     crate::theme::set_theme(first);
     super::load_settings(Some(dir.path()));
     assert_eq!(crate::theme::pal().id, chosen);
     crate::theme::set_theme(first);
+}
+
+#[test]
+fn the_view_is_kept_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::open(repo());
+    h.tui.prefs = Some(dir.path().to_owned());
+    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Unified);
+    h.press(KeyCode::Char('v'));
+    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Split);
+    h.press(KeyCode::Char('v'));
+    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Unified);
+
+    // The theme kept next to it stays; and without a choice of its own, the app's view counts.
+    std::fs::write(dir.path().join(super::PREFS_FILE), r#"{"theme":"nord"}"#).unwrap();
+    std::fs::write(dir.path().join("app.ron"), r#"{"view":"split","theme":"dracula"}"#).unwrap();
+    let before = crate::theme::pal().id;
+    assert_eq!(super::load_settings(Some(dir.path())), ViewMode::Split);
+    assert_eq!(crate::theme::pal().id, "nord");
+    crate::theme::set_theme(before);
 }

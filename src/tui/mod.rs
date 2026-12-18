@@ -183,6 +183,7 @@ impl Tui {
                     ViewMode::Unified => ViewMode::Split,
                     ViewMode::Split => ViewMode::Unified,
                 };
+                self.save_pref("view", self.app.view.key());
                 self.keep_cursor_on_its_line();
             }
             KeyCode::Char('e') => self.expand(false),
@@ -314,11 +315,7 @@ impl Tui {
             KeyCode::Enter => {
                 let id = theme::PALETTES[picker.selected].id;
                 self.themes = None;
-                if let Some(dir) = &self.prefs
-                    && let Err(e) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(THEME_FILE), id))
-                {
-                    self.app.error = Some(format!("could not save the theme: {e}"));
-                }
+                self.save_pref("theme", id);
                 return;
             }
             KeyCode::Esc | KeyCode::Char('q' | 't') => {
@@ -331,6 +328,18 @@ impl Tui {
         }
         let id = theme::PALETTES[picker.selected].id;
         self.set_theme(id);
+    }
+
+    /// Keep one of the terminal's own choices for the next start.
+    fn save_pref(&mut self, key: &str, value: &str) {
+        let Some(dir) = &self.prefs else { return };
+        let file = dir.join(PREFS_FILE);
+        let mut prefs = read_prefs(Some(dir));
+        prefs[key] = value.into();
+        let write = || std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, prefs.to_string()));
+        if let Err(e) = write() {
+            self.app.error = Some(format!("could not save {}: {e}", file.display()));
+        }
     }
 
     /// Switch theme: highlighted diffs bake colors in, so they are loaded again.
@@ -503,24 +512,29 @@ fn next_scope(scope: Scope, dir: isize) -> Scope {
     ALL[(i + dir).rem_euclid(ALL.len() as isize) as usize]
 }
 
-/// The theme chosen in the terminal (`t`), in its own file next to eframe's storage.
-const THEME_FILE: &str = "tui-theme";
+/// The terminal's own choices (theme, view), next to eframe's storage: a JSON map of strings.
+const PREFS_FILE: &str = "tui.json";
 
-/// The theme (the terminal's own choice, or else the app's) and the diff view chosen in the
-/// app. The app's are read from eframe's storage (a JSON map of strings), never written: the
+fn read_json(file: PathBuf) -> serde_json::Value {
+    let read = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok());
+    read.filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn read_prefs(dir: Option<&Path>) -> serde_json::Value {
+    dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join(PREFS_FILE)))
+}
+
+/// The theme and the diff view: the terminal's own choice of each, or else the app's. The
+/// app's are read from eframe's storage (also a JSON map of strings), never written there: the
 /// app writes that file whole.
 fn load_settings(dir: Option<&Path>) -> ViewMode {
-    let saved = dir
-        .and_then(|dir| std::fs::read_to_string(dir.join("app.ron")).ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .unwrap_or_default();
-    let known = |id: &String| theme::PALETTES.iter().any(|p| p.id == id);
-    let own = dir.and_then(|dir| std::fs::read_to_string(dir.join(THEME_FILE)).ok()).map(|s| s.trim().to_owned());
-    let app = saved.get("theme").and_then(|v| v.as_str()).map(str::to_owned);
-    if let Some(id) = own.filter(known).or(app) {
-        theme::set_theme(&id);
+    let app = dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join("app.ron")));
+    let own = read_prefs(dir);
+    let pick = |key: &str| [&own, &app].into_iter().filter_map(|v| v.get(key)?.as_str()).map(str::to_owned).collect::<Vec<_>>();
+    if let Some(id) = pick("theme").iter().find(|id| theme::PALETTES.iter().any(|p| p.id == id.as_str())) {
+        theme::set_theme(id);
     }
-    saved.get("view").and_then(|v| v.as_str()).and_then(ViewMode::from_key).unwrap_or(ViewMode::Unified)
+    pick("view").iter().find_map(|v| ViewMode::from_key(v)).unwrap_or(ViewMode::Unified)
 }
 
 /// Run the terminal version on the repository at `path` until the user quits.

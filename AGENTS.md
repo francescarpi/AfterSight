@@ -327,8 +327,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   two halves around a `│`, each cut and padded to its width by display width (`unicode-width`,
   so wide characters do not push the separator), with one horizontal scroll for both. A row
   has a line on each half: comments go on the right one, or the left one after a click on
-  that half (`Tui::left`). `v` keeps the cursor on the same line. The view the app saved is
-  read at start (never written: `app.ron` is the app's).
+  that half (`Tui::left`). `v` keeps the cursor on the same line.
 - **Folds**: `e` / `E` on a hunk header (or the bar after the last hunk) call
   `App::expand_fold` like the window's buttons (`Up`, `Down` for the last fold, `All` when 20
   or fewer are left); the cursor and the view stay on the header.
@@ -336,9 +335,10 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   (one level, by `FileEntry::dir`), files by name under them; a click on a section or folder
   folds it, with the same keys in `App::collapsed_dirs` (`TODO_KEY`, `DONE_KEY`).
 - **Theme** (`t`): a list where moving shows each theme at once (`theme::set_theme`,
-  `bump_style`, `App::restyle`), `Enter` keeps it and `Esc` goes back. The terminal's choice is
-  its own file, `tui-theme`, next to eframe's storage; without one it uses the app's. Kept
-  apart because a terminal has its own background, and because the app owns `app.ron`.
+  `bump_style`, `App::restyle`), `Enter` keeps it and `Esc` goes back.
+- **The terminal's own choices** (theme, view) are saved in `tui.json` next to eframe's
+  storage, as they are made; without one, the app's is used (read from `app.ron`). Kept apart
+  because a terminal has its own background, and because the app owns `app.ron`.
 - **Help** (`?`): the `HELP` table in `draw.rs`. Add a key there when adding one.
 - **Filter**: `/` types into `App::filter` (the sidebar's third header row); `↑`/`↓` move
   between the files left, `Enter`/`Esc` stop typing and keep it, `Esc` afterwards clears it.
