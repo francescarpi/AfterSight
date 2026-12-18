@@ -587,3 +587,20 @@ fn the_update_bar_says_what_u_does() {
     assert_eq!(h.tui.updates.state, State::Idle);
     assert!(!h.screen().contains("Updated to"));
 }
+
+/// Like the window, an added or deleted line is tinted across the whole pane, not only under
+/// its text; the same for hunk headers.
+#[test]
+fn line_colors_fill_the_row() {
+    let mut h = Harness::open(repo());
+    h.show("src/b.rs");
+    let buf = h.term.backend().buffer().clone();
+    let right = h.tui.diff_area.right() - 1;
+    for y in h.tui.diff_area.top()..h.tui.diff_area.bottom() {
+        let row: String = (h.tui.diff_area.left()..right).map(|x| buf[(x, y)].symbol()).collect();
+        if row.contains("+ fn main() {") || row.contains("@@ -1 +1 @@") {
+            let start = buf[(h.tui.diff_area.left() + 12, y)].bg;
+            assert_eq!(buf[(right, y)].bg, start, "row {y} ends in another color: {row}");
+        }
+    }
+}

@@ -70,6 +70,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | `src/ui/` | Views: `mod.rs` (top and status bars), `sidebar.rs`, `diff_view.rs`, `handoff.rs` (agent bar, comment panel), `update.rs` (update notice), `settings.rs` (⌘, panel). |
 | `design/` | Visual reference (`ui-proposal-v1.png`, `logo-proposal-v1.png`, `settings-proposal-v1.png` and their HTML sources) and the app icon source `icon.svg`. |
 | `docs/screenshot.png` | README screenshot: a demo repo, taken with `screencapture -o -l <window id>` at 1440×900 pt, running with `HOME` pointed at a scratch folder (path shows as `~/…`, own settings). |
+| `docs/screenshot-tui.png` | README screenshot of `aftersight tui` on the same demo: Rex's `rex capture --format=html` of the screen, framed with Fira Code and rendered at 2× by headless Chrome. |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
 | `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, signature. |
 | `scripts/release.sh` | Publishes a version: tests, signed and notarized app, commit, tag, GitHub release. |

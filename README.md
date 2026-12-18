@@ -76,6 +76,8 @@ files to review and reviewed, the diff with its syntax colors, and the same mark
 (they are shared with the app). It works with coding agents just like the window, and closes by
 itself once the agent knows how the review ended.
 
+![aftersight tui reviewing the same project: an agent waiting, two files reviewed and a comment on two lines](docs/screenshot-tui.png)
+
 It is the same `aftersight` binary as the app's. To use only the terminal, each release also has
 the binary by itself (`aftersight-cli-<version>-macos-arm64.zip`, Apple Silicon): unzip it
 somewhere on your `PATH`, such as `~/.local/bin`. Either way it looks for new versions like the

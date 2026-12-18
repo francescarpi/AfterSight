@@ -521,6 +521,7 @@ fn diff_pane(tui: &mut Tui, f: &mut Frame, area: Rect) {
         skip: offset_x as usize,
         drafts: (app.handoff.drafts.iter().filter(|c| c.path == loaded.key.path)).filter_map(|c| c.lines.clone()).collect(),
         half,
+        width: body.width as usize,
     };
     let lines: Vec<Line> = (layout.rows.iter().enumerate().skip(offset).take(height))
         .map(|(i, r)| {
@@ -548,6 +549,8 @@ enum Mark {
 
 /// Turns diff rows into terminal lines.
 struct Rows<'a> {
+    /// Cells across the pane: each row's colors reach its end.
+    width: usize,
     diff: &'a diff::FileDiff,
     hidden: &'a [u32],
     /// Width of each line number column.
@@ -570,6 +573,11 @@ impl Rows<'_> {
             Mark::None => Span::raw(" "),
         };
         line.spans.insert(0, first);
+        // A line's style only colors its spans: pad it, so the color reaches the pane's edge.
+        let left = self.width.saturating_sub(line.width());
+        if left > 0 {
+            line.spans.push(Span::raw(" ".repeat(left)));
+        }
         // The numbers of picked lines are tinted, like a drag over them in the window.
         if mark == Mark::Picked
             && let Some(numbers) = line.spans.get_mut(1)
