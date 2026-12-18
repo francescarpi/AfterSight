@@ -8,6 +8,7 @@ use eframe::egui::{
 use crate::app::{App, Shared};
 use crate::fonts::{self, Fonts};
 use crate::icons::{self, Icon};
+use crate::review_in::ReviewIn;
 use crate::settings::Settings;
 use crate::theme::{self, PALETTES, Palette, pal};
 use crate::widgets;
@@ -39,6 +40,8 @@ pub struct SettingsUi {
     focus_search: bool,
     /// The theme list has been scrolled to the current theme.
     theme_shown: bool,
+    /// Where agents' review requests go, read from its file when the panel opens.
+    review_in: Option<ReviewIn>,
 }
 
 pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
@@ -71,6 +74,8 @@ pub fn show(app: &mut App, shared: &mut Shared, ctx: &egui::Context) {
             });
             separator(ui);
             super::update::settings_row(ui, &mut shared.settings, &mut shared.updates, PAD);
+            separator(ui);
+            agents_row(ui, &mut app.settings_ui);
             separator(ui);
             close |= footer(ui, &mut shared.settings);
         });
@@ -484,6 +489,32 @@ fn preview(ui: &mut Ui) {
             }
             ui.add_space(6.0);
         });
+}
+
+// ---------- agents ----------
+
+/// Where coding agents' review requests go. Its own file (`review_in.rs`), not `Settings`: the
+/// agent's side reads it without the app.
+fn agents_row(ui: &mut Ui, state: &mut SettingsUi) {
+    let current = *state.review_in.get_or_insert_with(ReviewIn::load);
+    Frame::new().inner_margin(Margin::symmetric(PAD as i8, 10)).show(ui, |ui| {
+        // As tall as the control, so the text is centered with it.
+        ui.spacing_mut().interact_size.y = 30.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let text = |t: &str, c| RichText::new(t).font(theme::ui_font(12.5)).color(c);
+            ui.label(text("Agents' reviews open in", pal().text));
+            let mut chosen = current;
+            if widgets::segmented(ui, &mut chosen, &[(ReviewIn::Window, "This window"), (ReviewIn::Terminal, "The terminal")])
+                && chosen.save().is_ok()
+            {
+                state.review_in = Some(chosen);
+            }
+            if chosen == ReviewIn::Terminal {
+                ui.label(text("you run aftersight tui", pal().muted));
+            }
+        });
+    });
 }
 
 // ---------- footer ----------

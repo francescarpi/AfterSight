@@ -14,7 +14,7 @@ Spanish.
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: reopens the last repository, or asks for one
-cargo run -- --help          # the commands without a window (wait, status, mcp, tui)
+cargo run -- --help          # the commands without a window (wait, status, mcp, tui, review-in)
 cargo run -- tui [PATH]      # the terminal version (default: the current folder)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
@@ -51,6 +51,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | `src/handoff.rs` | The conversation with a waiting agent: request, comments, outcome, the wait loop. Has tests. |
 | `src/ipc.rs` | Local socket to the running app ("show this repository"). Has tests. |
 | `src/mcp.rs` | MCP server over stdio (`aftersight mcp`). Has tests. |
+| `src/review_in.rs` | Where agents' review requests go (window or terminal): the user's choice, in its own file. Has tests. |
 | `src/agents.rs` | `aftersight mcp install`: adds that server to the installed agents. Has tests. |
 | `src/shell.rs` | The windows (one per repository), what they share (settings, fonts), recent repositories, persistence. |
 | `src/app.rs` | One window's state and non-drawing logic: selection, scope, diff cache, folds, shortcuts. |
@@ -314,6 +315,14 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   key but `Esc` / `Ctrl+S` / `Ctrl+C`, which close it.
 - When `App::finished` is set (the agent knows how it ended) the terminal quits by itself, like
   the window closes.
+- **Where agents' reviews go** (`review_in.rs`): the window (default) or the terminal. The
+  choice is the file `review-in` next to eframe's storage, not a key in `app.ron` (the app
+  rewrites that file whole, and the agent's side runs without the app). Set from the settings
+  panel or `aftersight review-in`; `request_review` takes `open: "window" | "terminal"` to
+  override it in one conversation. In terminal mode nothing is opened (an agent cannot reach
+  the user's terminal): the request is written as usual, the agent is told to ask the user to
+  run `aftersight tui` (the full path when this binary is not the one on the PATH), and an open
+  TUI picks the request up on its next read of the repository.
 - Done so far: file list (TO REVIEW / REVIEWED), unified diff, scopes, marks, keys and mouse,
   comments and the agent bar. Still to do: side by side (`v`), folds, the filter.
 

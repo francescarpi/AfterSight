@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::handoff::{Outcome, Review};
+use crate::review_in::{self, ReviewIn};
 
 /// Protocol versions we can speak, newest first (what we use is the same in all).
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -24,7 +25,9 @@ const MAX_WAIT: u64 = 3600;
 const INSTRUCTIONS: &str = "AfterSight is the app where the user reviews uncommitted changes. After changing files in \
 a git repository, and before suggesting a commit, call request_review and then wait_for_review, again and again while \
 it says the review is pending. The user's comments, if any, come all together when the review is complete: address \
-them and call request_review again, which opens the app again. If there are none, suggest committing and pushing.";
+them and call request_review again, which opens the app again. If there are none, suggest committing and pushing. \
+If the user says they want to review in the terminal (or in the app's window), pass open: \"terminal\" (or \"window\") \
+to request_review from then on; `aftersight review-in terminal` makes it their default for every agent.";
 
 fn tools() -> Value {
     let path = json!({
@@ -38,7 +41,10 @@ fn tools() -> Value {
                             Call it when you finish changing files, then call wait_for_review.",
             "inputSchema": { "type": "object", "properties": {
                 "path": path,
-                "summary": { "type": "string", "description": "One sentence on what you changed, shown to the user." }
+                "summary": { "type": "string", "description": "One sentence on what you changed, shown to the user." },
+                "open": { "type": "string", "enum": ["window", "terminal"], "description":
+                    "Where the user reviews: the app's window, or the terminal (they run `aftersight tui`, and you \
+                     tell them to). Only when they said which; by default, the one they chose in AfterSight." }
             } }
         },
         {
@@ -158,7 +164,11 @@ fn call(
     let mut to_confirm = None;
 
     let result = match params["name"].as_str().unwrap_or_default() {
-        "request_review" => request_review(&path, args["summary"].as_str().unwrap_or_default(), open),
+        "request_review" => match &args["open"] {
+            Value::Null => Ok(ReviewIn::load()),
+            v => v.as_str().and_then(ReviewIn::parse).ok_or(format!("open must be \"window\" or \"terminal\", not {v}")),
+        }
+        .and_then(|place| request_review(&path, args["summary"].as_str().unwrap_or_default(), place, open)),
         "wait_for_review" => Review::of(&path).and_then(|review| {
             let secs = args["timeout_seconds"].as_u64().unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
             let token = &params["_meta"]["progressToken"];
@@ -200,7 +210,12 @@ fn call(
     }
 }
 
-fn request_review(path: &Path, summary: &str, open: &dyn Fn(&Path) -> Result<(), String>) -> Result<String, String> {
+fn request_review(
+    path: &Path,
+    summary: &str,
+    place: ReviewIn,
+    open: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<String, String> {
     let review = Review::of(path)?;
     let status = review.status()?;
     if status.outcome() == Outcome::NothingToReview {
@@ -212,9 +227,17 @@ fn request_review(path: &Path, summary: &str, open: &dyn Fn(&Path) -> Result<(),
         return Ok(status.message());
     }
     review.request(Some(summary))?;
-    let opened = match open(review.root()) {
-        Ok(()) => "The repository is open in AfterSight.".to_owned(),
-        Err(e) => format!("AfterSight could not be opened ({e}): ask the user to open the repository there."),
+    let opened = match place {
+        // The agent cannot open the user's terminal: the user does, or it is open already.
+        ReviewIn::Terminal => format!(
+            "The user reviews in the terminal: ask them to run `{}` in a terminal of their own (if it is already \
+             open on this repository, your request shows up there by itself).",
+            review_in::tui_command(review.root())
+        ),
+        ReviewIn::Window => match open(review.root()) {
+            Ok(()) => "The repository is open in AfterSight.".to_owned(),
+            Err(e) => format!("AfterSight could not be opened ({e}): ask the user to open the repository there."),
+        },
     };
     Ok(format!(
         "{opened} {} of {} changed files are reviewed. Tell the user the changes are ready to review, then call \
@@ -306,6 +329,30 @@ mod tests {
         let snapshot = git::snapshot(&repo.root()).unwrap();
         Reviews::load(Some(git_dir)).set(&snapshot.files[0], true);
         assert!(c.call("wait_for_review", wait).contains("Suggest committing"));
+    }
+
+    #[test]
+    fn requests_for_the_terminal_do_not_open_the_window() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\n");
+        let opened = std::cell::Cell::new(false);
+        let open = |_: &Path| {
+            opened.set(true);
+            Ok(())
+        };
+        let text = request_review(repo.path(), "Did a", ReviewIn::Terminal, &open).unwrap();
+        assert!(!opened.get());
+        assert!(text.contains(" tui ") && text.contains("call wait_for_review"), "{text}");
+        let window = Handoff::load(Some(git::git_dir(&repo.root()).unwrap()));
+        assert_eq!(window.request.as_deref(), Some("Did a"), "the request is there for the terminal to see");
+
+        let text = request_review(repo.path(), "Did a", ReviewIn::Window, &open).unwrap();
+        assert!(opened.get());
+        assert!(text.contains("open in AfterSight"), "{text}");
+
+        let mut c = Client::new();
+        let reply = c.call("request_review", json!({ "path": repo.path(), "open": "tv" }));
+        assert!(reply.contains("open must be"), "{reply}");
     }
 
     #[test]

@@ -13,6 +13,9 @@ turns that section into the next version and its release notes.
   (on lines, on a file or on the whole change), with the agent's bar. Like the window, it closes
   by itself once the agent knows how the review ended. Side by side, folds and the filter come
   later.
+- Agents' reviews can go to the terminal instead of the window: choose it in the settings or
+  with `aftersight review-in terminal`, or tell the agent. It then asks you to run
+  `aftersight tui` instead of opening the window.
 
 ## 0.5.0 - 2026-12-17
 

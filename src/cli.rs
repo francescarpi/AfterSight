@@ -8,6 +8,7 @@ use crate::agents;
 use crate::handoff::{Outcome, Review};
 use crate::ipc::{self, Message};
 use crate::mcp;
+use crate::review_in::{self, ReviewIn};
 
 const HELP: &str = "\
 AfterSight: review the uncommitted changes of a git repository.
@@ -15,6 +16,9 @@ AfterSight: review the uncommitted changes of a git repository.
 Usage:
   aftersight [PATH]            Open a repository (no path: the last one)
   aftersight tui [PATH]        Review it in the terminal (default: the current folder)
+  aftersight review-in [window|terminal]
+                               Where agents' review requests go: the app's window
+                               (default) or the terminal, where you run aftersight tui
   aftersight wait [PATH]       Open it and wait until every change is reviewed
       -m, --message TEXT       What was done, shown to the reviewer
       --timeout SECONDS        Give up after this long
@@ -38,6 +42,8 @@ pub enum Cmd {
     Window(Option<PathBuf>),
     /// The terminal version, on this repository.
     Tui(PathBuf),
+    /// Say or change where agents' review requests go.
+    ReviewIn(Option<ReviewIn>),
     Wait { path: PathBuf, message: Option<String>, timeout: Option<Duration>, open: bool },
     Status(PathBuf),
     Mcp,
@@ -64,6 +70,13 @@ pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cmd, 
                 return Err(format!("unexpected argument: {}", a.to_string_lossy()));
             }
             path => Cmd::Tui(path.map_or_else(|| ".".into(), PathBuf::from)),
+        },
+        "review-in" => match args.next() {
+            None => Cmd::ReviewIn(None),
+            Some(a) => {
+                let name = a.to_string_lossy();
+                Cmd::ReviewIn(Some(ReviewIn::parse(&name).ok_or(format!("review-in takes window or terminal, not {name}"))?))
+            }
         },
         "wait" | "status" => {
             let (mut path, mut message, mut timeout, mut open) = (None, None, None, true);
@@ -106,6 +119,14 @@ pub fn run(cmd: Cmd) -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Tui(path) => crate::tui::run(&path).map(|()| ExitCode::SUCCESS),
+        Cmd::ReviewIn(None) => {
+            println!("{}", ReviewIn::load().name());
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::ReviewIn(Some(place)) => place.save().map(|()| {
+            println!("Agents' review requests now go to the {}.", place.name());
+            ExitCode::SUCCESS
+        }),
         Cmd::McpInstall(names) => agents::install(&names).map(|()| ExitCode::SUCCESS),
         Cmd::Version => {
             println!("aftersight {}", env!("CARGO_PKG_VERSION"));
@@ -136,7 +157,9 @@ fn wait(path: &Path, message: Option<&str>, timeout: Option<Duration>, open: boo
     let review = Review::of(path)?;
     if review.status()?.outcome() == Outcome::Pending {
         review.request(Some(message.unwrap_or_default()))?;
-        if open && let Err(e) = open_app(review.root()) {
+        if open && ReviewIn::load() == ReviewIn::Terminal {
+            eprintln!("Review it in a terminal: {}", review_in::tui_command(review.root()));
+        } else if open && let Err(e) = open_app(review.root()) {
             eprintln!("aftersight: {e}; open the repository in AfterSight by hand");
         }
     }
@@ -203,6 +226,10 @@ mod tests {
         assert_eq!(p(&["tui", "/repo"]), Ok(Cmd::Tui("/repo".into())));
         assert!(p(&["tui", "--nope"]).is_err());
         assert!(p(&["tui", "/a", "/b"]).is_err());
+        assert_eq!(p(&["review-in"]), Ok(Cmd::ReviewIn(None)));
+        assert_eq!(p(&["review-in", "terminal"]), Ok(Cmd::ReviewIn(Some(ReviewIn::Terminal))));
+        assert!(p(&["review-in", "tv"]).is_err());
+        assert!(p(&["review-in", "window", "x"]).is_err());
         assert_eq!(p(&["status"]), Ok(Cmd::Status(".".into())));
         assert_eq!(
             p(&["wait", "-m", "Did x", "/repo", "--timeout", "5", "--no-open"]),

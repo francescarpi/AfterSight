@@ -140,6 +140,12 @@ From then on, when an agent finishes its changes:
 4. When everything is reviewed and there are no comments, the agent suggests committing and
    pushing.
 
+To review in the terminal instead of the window, choose it under *Agents' reviews open in* in
+the settings (`⌘,`), or run `aftersight review-in terminal` (`window` to go back). The agent
+then does not open the window: it asks you to run `aftersight tui`, and if that is already open
+on the repository the request shows up there by itself. You can also just tell an agent "I
+review in the terminal" for one conversation: it passes that to `request_review`.
+
 Agents cannot mark files as reviewed: only you can. To make sure an agent always asks, add
 something like this to your `AGENTS.md` or `CLAUDE.md`:
 

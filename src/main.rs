@@ -14,6 +14,7 @@ mod ipc;
 mod macos;
 mod mcp;
 mod review;
+mod review_in;
 mod settings;
 mod shell;
 #[cfg(test)]
