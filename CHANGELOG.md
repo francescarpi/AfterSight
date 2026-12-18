@@ -8,6 +8,10 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- `aftersight tui` reviews in the terminal: the changed files, their diffs with the app's theme
+  and syntax colors, the three scopes and the "reviewed" marks, with the same keys. Side by side,
+  folds, the filter and comments come later.
+
 ## 0.5.0 - 2026-12-17
 
 - `⌘S` (or the button next to the tabs) reduces the sidebar to a narrow strip with the progress of

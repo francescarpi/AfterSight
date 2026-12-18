@@ -66,7 +66,17 @@ Tested on macOS so far; Windows and Linux should work but are not tested yet.
 ```sh
 cargo run --release -- /path/to/repo   # open a repository (any subfolder works)
 cargo run --release                    # no path: reopens the last repository, or asks for one
+aftersight tui [PATH]                  # the terminal version (default: the current folder)
 ```
+
+### In the terminal
+
+`aftersight tui` shows the same review in the terminal, with the theme chosen in the app: the
+files to review and reviewed, the diff with its syntax colors, and the same marks (they are
+shared with the app). Keys: `n`/`p` file, `j`/`k` scroll (`Space`/`PageDown`, `Ctrl+D`/`Ctrl+U`,
+`g`/`G`), `h`/`l` sideways, `1`/`2`/`3` or `Tab` scope, `r` reviewed, `Ctrl+R` refresh, `q`
+quit. The mouse scrolls the diff and picks files. It needs a terminal with 24-bit color. For
+now it has only the unified view: side by side, folds, the filter and comments come later.
 
 ### Keyboard shortcuts
 

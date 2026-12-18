@@ -19,6 +19,7 @@ mod shell;
 #[cfg(test)]
 mod testutil;
 mod theme;
+mod tui;
 mod ui;
 mod update;
 mod widgets;

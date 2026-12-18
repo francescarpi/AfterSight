@@ -14,6 +14,7 @@ AfterSight: review the uncommitted changes of a git repository.
 
 Usage:
   aftersight [PATH]            Open a repository (no path: the last one)
+  aftersight tui [PATH]        Review it in the terminal (default: the current folder)
   aftersight wait [PATH]       Open it and wait until every change is reviewed
       -m, --message TEXT       What was done, shown to the reviewer
       --timeout SECONDS        Give up after this long
@@ -35,6 +36,8 @@ left comments, 3 still to review.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cmd {
     Window(Option<PathBuf>),
+    /// The terminal version, on this repository.
+    Tui(PathBuf),
     Wait { path: PathBuf, message: Option<String>, timeout: Option<Duration>, open: bool },
     Status(PathBuf),
     Mcp,
@@ -55,6 +58,12 @@ pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cmd, 
             None => Cmd::Mcp,
             Some(a) if a == "install" => Cmd::McpInstall(args.by_ref().map(|a| a.to_string_lossy().into_owned()).collect()),
             Some(a) => return Err(format!("unexpected argument: {}", a.to_string_lossy())),
+        },
+        "tui" => match args.next() {
+            Some(a) if a.to_string_lossy().starts_with('-') => {
+                return Err(format!("unexpected argument: {}", a.to_string_lossy()));
+            }
+            path => Cmd::Tui(path.map_or_else(|| ".".into(), PathBuf::from)),
         },
         "wait" | "status" => {
             let (mut path, mut message, mut timeout, mut open) = (None, None, None, true);
@@ -96,6 +105,7 @@ pub fn run(cmd: Cmd) -> ExitCode {
             mcp::serve(std::io::stdin().lock(), std::io::stdout(), open_app);
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Tui(path) => crate::tui::run(&path).map(|()| ExitCode::SUCCESS),
         Cmd::McpInstall(names) => agents::install(&names).map(|()| ExitCode::SUCCESS),
         Cmd::Version => {
             println!("aftersight {}", env!("CARGO_PKG_VERSION"));
@@ -189,6 +199,10 @@ mod tests {
         assert_eq!(p(&[]), Ok(Cmd::Window(None)));
         assert_eq!(p(&["/repo"]), Ok(Cmd::Window(Some("/repo".into()))));
         assert_eq!(p(&["./wait"]), Ok(Cmd::Window(Some("./wait".into()))));
+        assert_eq!(p(&["tui"]), Ok(Cmd::Tui(".".into())));
+        assert_eq!(p(&["tui", "/repo"]), Ok(Cmd::Tui("/repo".into())));
+        assert!(p(&["tui", "--nope"]).is_err());
+        assert!(p(&["tui", "/a", "/b"]).is_err());
         assert_eq!(p(&["status"]), Ok(Cmd::Status(".".into())));
         assert_eq!(
             p(&["wait", "-m", "Did x", "/repo", "--timeout", "5", "--no-open"]),

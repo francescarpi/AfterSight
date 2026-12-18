@@ -14,7 +14,8 @@ Spanish.
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: reopens the last repository, or asks for one
-cargo run -- --help          # the commands without a window (wait, status, mcp)
+cargo run -- --help          # the commands without a window (wait, status, mcp, tui)
+cargo run -- tui [PATH]      # the terminal version (default: the current folder)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--install, --sign)
@@ -35,6 +36,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
     (`Context::run_ui`, outputs dropped with `drop_without_applying_deltas`) and the real
     background threads load a temp repository. It walks every file in every view and scope,
     expands folds, moves between files, and changes the selection mid-frame (a past panic).
+  - `tui/tests.rs` does the same for the terminal version, drawing into ratatui's `TestBackend`.
   - A bug fix comes with a test that fails without it.
 - Before calling something done: `cargo build` with no warnings, `cargo test` green and, if
   the UI changed, run it and look at it (screenshot).
@@ -44,7 +46,8 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | File | What it does |
 |---|---|
 | `src/main.rs` | Startup: runs a command, hands over to the running app, or starts eframe. |
-| `src/cli.rs` | Command line: arguments, `wait`, `status`, starting the app for an agent. |
+| `src/cli.rs` | Command line: arguments, `wait`, `status`, `tui`, starting the app for an agent. |
+| `src/tui/` | Terminal version (`aftersight tui`) with ratatui: `mod.rs` (event loop, keys, mouse), `draw.rs` (drawing), `tests.rs` (drawn into a `TestBackend`). |
 | `src/handoff.rs` | The conversation with a waiting agent: request, comments, outcome, the wait loop. Has tests. |
 | `src/ipc.rs` | Local socket to the running app ("show this repository"). Has tests. |
 | `src/mcp.rs` | MCP server over stdio (`aftersight mcp`). Has tests. |
@@ -284,6 +287,23 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   one horizontal scroll: the content is widened by what the longest line overflows a half,
   each row is painted over the visible part and only the code is shifted (the gutters stay
   put).
+
+### Terminal version (`aftersight tui`)
+- **ratatui + crossterm** (ratatui's `crossterm` feature only). Same binary as the app.
+- **It reuses `App`**, not a copy of it: `App::with_waker` takes the function the background
+  threads call when they have news (`worker::Waker`), which in the window is egui's
+  `request_repaint` and in the terminal a message to the event loop. `App::poll` is the part of
+  `tick` every frontend needs. The egui-only parts (`frame`, `handle_keys`, `tick`) are not used.
+- In the terminal the scroll fields of `App` count rows and characters, not points.
+- Event loop: one thread forwards crossterm events into the same channel as the wake-ups; the
+  screen is drawn after each batch of messages, or every 500 ms anyway ("updated N s ago").
+- Colors are the app's theme, read from eframe's storage (`app.ron` is a JSON map of strings),
+  as 24-bit colors; translucent ones are blended over the theme background, which the whole
+  screen is painted with. The diff's colors come from each line's highlighted `LayoutJob`.
+- Not a second process of the app: no socket, no updates, no windows. Review marks and
+  comments live in `<git dir>/aftersight/`, so the app, the terminal and the agents share them.
+- Done so far: file list (TO REVIEW / REVIEWED), unified diff, scopes, marks, keys and mouse.
+  Still to do: side by side (`v`), folds, the filter, comments and the agent bar.
 
 ### Packaging
 - **macOS: `scripts/bundle-macos.sh`**, only with tools that ship with macOS (`sips`, `iconutil`,

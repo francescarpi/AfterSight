@@ -16,7 +16,7 @@ use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
 use crate::update::Updates;
-use crate::worker::{DiffKey, Event, LoadedDiff, Worker};
+use crate::worker::{DiffKey, Event, LoadedDiff, Waker, Worker};
 
 /// How often the working tree is re-read.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
@@ -120,11 +120,18 @@ pub struct App {
     pub opened: Vec<PathBuf>,
     /// The agent that asked for the review knows how it ended: the window can close.
     pub finished: bool,
-    egui_ctx: egui::Context,
+    /// Wakes up the frontend when a background thread has something for it.
+    wake: Waker,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context, view: ViewMode, sidebar_open: bool) -> Self {
+        let ctx = ctx.clone();
+        Self::with_waker(Arc::new(move || ctx.request_repaint()), view, sidebar_open)
+    }
+
+    /// An `App` for any frontend: `wake` is called when a background thread has news.
+    pub fn with_waker(wake: Waker, view: ViewMode, sidebar_open: bool) -> Self {
         App {
             repo: None,
             snapshot: None,
@@ -147,7 +154,7 @@ impl App {
             pending_scroll: None,
             pending_hscroll: None,
             focus_filter: false,
-            worker: Worker::spawn(ctx.clone()),
+            worker: Worker::spawn(wake.clone()),
             cache: HashMap::new(),
             scroll_memory: HashMap::new(),
             folds: HashMap::new(),
@@ -160,7 +167,7 @@ impl App {
             open_elsewhere: Vec::new(),
             opened: Vec::new(),
             finished: false,
-            egui_ctx: ctx.clone(),
+            wake,
         }
     }
 
@@ -205,11 +212,11 @@ impl App {
         }
         let dialog = rfd::AsyncFileDialog::new().pick_folder();
         let (tx, rx) = mpsc::channel();
-        let ctx = self.egui_ctx.clone();
+        let wake = self.wake.clone();
         std::thread::spawn(move || {
             let path = pollster::block_on(dialog).map(|f| f.path().to_owned());
             let _ = tx.send(path);
-            ctx.request_repaint();
+            wake();
         });
         self.folder_pick = Some(rx);
     }
@@ -713,12 +720,18 @@ impl App {
 }
 
 impl App {
-    /// What does not need drawing: watching the repository. Also runs while the window is hidden.
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    /// Apply what the background threads finished and re-read the repository when it is time.
+    /// The part of `tick` every frontend needs.
+    pub fn poll(&mut self) {
         self.poll_worker();
         if self.repo.is_some() && !self.status_in_flight && self.last_refresh.elapsed() >= REFRESH_EVERY {
             self.refresh();
         }
+    }
+
+    /// What does not need drawing: watching the repository. Also runs while the window is hidden.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        self.poll();
         // Wake up for auto-refresh and the "updated N s ago" label.
         ctx.request_repaint_after(Duration::from_secs(1));
     }

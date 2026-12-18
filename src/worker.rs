@@ -12,8 +12,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-use eframe::egui;
-
 use crate::diff::{self, FileDiff};
 use crate::git::{self, FileEntry, Scope, Snapshot};
 use crate::highlight::Highlighter;
@@ -35,6 +33,10 @@ pub struct LoadedDiff {
     /// `theme::style_gen()` when it was highlighted.
     pub style: u64,
 }
+
+/// Called from the background threads when they have sent something: it wakes up the
+/// frontend (egui's `request_repaint`, or the terminal's event loop).
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub enum Event {
     Snapshot { root: PathBuf, result: Result<Snapshot, String> },
@@ -63,13 +65,13 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn spawn(ctx: egui::Context) -> Self {
+    pub fn spawn(wake: Waker) -> Self {
         let (event_tx, events) = mpsc::channel();
 
         let (status_tx, status_rx) = mpsc::channel::<PathBuf>();
         {
             let tx = event_tx.clone();
-            let ctx = ctx.clone();
+            let wake = wake.clone();
             thread::Builder::new()
                 .name("git-status".into())
                 .spawn(move || {
@@ -82,7 +84,7 @@ impl Worker {
                         if tx.send(Event::Snapshot { root, result }).is_err() {
                             return;
                         }
-                        ctx.request_repaint();
+                        wake();
                     }
                 })
                 .expect("spawn git-status thread");
@@ -91,7 +93,7 @@ impl Worker {
         let (diff_tx, diff_rx) = mpsc::channel::<DiffJob>();
         thread::Builder::new()
             .name("git-diff".into())
-            .spawn(move || diff_loop(diff_rx, event_tx, ctx))
+            .spawn(move || diff_loop(diff_rx, event_tx, wake))
             .expect("spawn git-diff thread");
 
         Self { status_tx, diff_tx, events }
@@ -110,7 +112,7 @@ impl Worker {
     }
 }
 
-fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
+fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, wake: Waker) {
     let highlighter = Highlighter::new();
     let mut pending: VecDeque<DiffJob> = VecDeque::new();
 
@@ -192,7 +194,7 @@ fn diff_loop(rx: Receiver<DiffJob>, tx: Sender<Event>, ctx: egui::Context) {
         if tx.send(event).is_err() {
             return;
         }
-        ctx.request_repaint();
+        wake();
     }
 }
 

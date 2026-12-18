@@ -8,6 +8,7 @@ license = "MIT"
 eframe = { version = "0.38.0", features = ["persistence"] }
 fontdb = "0.24.0"
 pollster = "1.0.3"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 rfd = "0.18.0"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 skrifa = "0.49"
