@@ -332,6 +332,14 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - **Folds**: `e` / `E` on a hunk header (or the bar after the last hunk) call
   `App::expand_fold` like the window's buttons (`Up`, `Down` for the last fold, `All` when 20
   or fewer are left); the cursor and the view stay on the header.
+- **File list** as in the window (`build_rows` in `ui/sidebar.rs`): sections, then folders
+  (one level, by `FileEntry::dir`), files by name under them; a click on a section or folder
+  folds it, with the same keys in `App::collapsed_dirs` (`TODO_KEY`, `DONE_KEY`).
+- **Theme** (`t`): a list where moving shows each theme at once (`theme::set_theme`,
+  `bump_style`, `App::restyle`), `Enter` keeps it and `Esc` goes back. The terminal's choice is
+  its own file, `tui-theme`, next to eframe's storage; without one it uses the app's. Kept
+  apart because a terminal has its own background, and because the app owns `app.ron`.
+- **Help** (`?`): the `HELP` table in `draw.rs`. Add a key there when adding one.
 - **Filter**: `/` types into `App::filter` (the sidebar's third header row); `↑`/`↓` move
   between the files left, `Enter`/`Esc` stop typing and keep it, `Esc` afterwards clears it.
 

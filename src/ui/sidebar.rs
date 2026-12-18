@@ -34,8 +34,8 @@ struct FileRow {
     changed: bool,
 }
 
-const TODO_KEY: &str = "§todo";
-const DONE_KEY: &str = "§done";
+pub const TODO_KEY: &str = "§todo";
+pub const DONE_KEY: &str = "§done";
 
 /// Width of the reduced sidebar.
 const STRIP_W: f32 = 56.0;

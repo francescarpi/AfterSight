@@ -9,7 +9,7 @@ mod draw;
 mod editor;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -42,6 +42,15 @@ enum Msg {
     Wake,
 }
 
+/// What a row of the file list is, for clicks on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListRow {
+    None,
+    File(String),
+    /// A section or a folder, folded and unfolded with a click: its key in `App::collapsed_dirs`.
+    Fold(String),
+}
+
 /// The terminal frontend's own state, around the shared `App`.
 pub struct Tui {
     pub app: App,
@@ -50,7 +59,7 @@ pub struct Tui {
     diff_area: Rect,
     /// First row of the file list on screen, and the file of each row drawn (for clicks).
     list_offset: usize,
-    list_rows: Vec<Option<String>>,
+    list_rows: Vec<ListRow>,
     /// The diff row the line cursor is on, and the diff it is in.
     cursor: usize,
     cursor_for: Option<DiffKey>,
@@ -69,7 +78,19 @@ pub struct Tui {
     filtering: bool,
     /// Side by side: lines are picked on the old (left) side, chosen by clicking that half.
     left: bool,
+    /// The key help (`?`) is open, scrolled this far.
+    help: Option<usize>,
+    /// The theme list (`t`) is open.
+    themes: Option<ThemePicker>,
+    /// Where the terminal's own choices are saved (the theme); `None` saves nothing (tests).
+    prefs: Option<PathBuf>,
     quit: bool,
+}
+
+/// The theme list: the one selected (shown while choosing) and the one to go back to.
+pub struct ThemePicker {
+    selected: usize,
+    before: &'static str,
 }
 
 impl Tui {
@@ -90,6 +111,9 @@ impl Tui {
             list: None,
             filtering: false,
             left: false,
+            help: None,
+            themes: None,
+            prefs: None,
             quit: false,
         }
     }
@@ -107,6 +131,12 @@ impl Tui {
         }
         if self.filtering {
             return self.filter_key(key);
+        }
+        if self.help.is_some() {
+            return self.help_key(key);
+        }
+        if self.themes.is_some() {
+            return self.theme_key(key);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let page = (self.app.scroll.viewport_h - 2.0).max(1.0);
@@ -143,6 +173,11 @@ impl Tui {
                 self.app.filter_changed();
             }
             KeyCode::Char('/') => self.filtering = true,
+            KeyCode::Char('?') => self.help = Some(0),
+            KeyCode::Char('t') => {
+                let selected = theme::PALETTES.iter().position(|p| p.id == theme::pal().id).unwrap_or(0);
+                self.themes = Some(ThemePicker { selected, before: theme::pal().id });
+            }
             KeyCode::Char('v') => {
                 self.app.view = match self.app.view {
                     ViewMode::Unified => ViewMode::Split,
@@ -257,6 +292,55 @@ impl Tui {
         self.anchor = None;
     }
 
+    fn help_key(&mut self, key: KeyEvent) {
+        let at = self.help.unwrap_or(0);
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => self.help = Some(at + 1),
+            KeyCode::Char('k') | KeyCode::Up => self.help = Some(at.saturating_sub(1)),
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?' | 'q') => self.help = None,
+            _ => {}
+        }
+    }
+
+    /// The theme list: moving shows each theme at once; Enter keeps it, Esc goes back.
+    fn theme_key(&mut self, key: KeyEvent) {
+        let Some(picker) = &mut self.themes else { return };
+        let last = theme::PALETTES.len() - 1;
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => picker.selected = (picker.selected + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Char('g') | KeyCode::Home => picker.selected = 0,
+            KeyCode::Char('G') | KeyCode::End => picker.selected = last,
+            KeyCode::Enter => {
+                let id = theme::PALETTES[picker.selected].id;
+                self.themes = None;
+                if let Some(dir) = &self.prefs
+                    && let Err(e) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(THEME_FILE), id))
+                {
+                    self.app.error = Some(format!("could not save the theme: {e}"));
+                }
+                return;
+            }
+            KeyCode::Esc | KeyCode::Char('q' | 't') => {
+                let before = picker.before;
+                self.themes = None;
+                self.set_theme(before);
+                return;
+            }
+            _ => return,
+        }
+        let id = theme::PALETTES[picker.selected].id;
+        self.set_theme(id);
+    }
+
+    /// Switch theme: highlighted diffs bake colors in, so they are loaded again.
+    fn set_theme(&mut self, id: &str) {
+        if theme::set_theme(id) {
+            theme::bump_style();
+            self.app.restyle();
+        }
+    }
+
     fn list_key(&mut self, key: KeyEvent) {
         let n = self.app.handoff.drafts.len();
         let Some(i) = self.list.filter(|&i| i < n) else {
@@ -284,7 +368,7 @@ impl Tui {
     }
 
     pub fn mouse(&mut self, m: MouseEvent) {
-        if self.app.comment.is_some() || self.list.is_some() {
+        if self.app.comment.is_some() || self.list.is_some() || self.help.is_some() || self.themes.is_some() {
             return;
         }
         let at = Position::new(m.column, m.row);
@@ -310,8 +394,10 @@ impl Tui {
             MouseEventKind::Up(_) => self.drag_from = None,
             MouseEventKind::Down(MouseButton::Left) if self.list_area.contains(at) => {
                 let row = (m.row - self.list_area.y) as usize;
-                if let Some(Some(path)) = self.list_rows.get(row) {
-                    self.app.select(path.clone());
+                match self.list_rows.get(row).cloned() {
+                    Some(ListRow::File(path)) => self.app.select(path),
+                    Some(ListRow::Fold(key)) => fold(&mut self.app.collapsed_dirs, key),
+                    _ => {}
                 }
             }
             _ => {}
@@ -397,6 +483,13 @@ impl Tui {
     }
 }
 
+/// Fold a section or folder of the file list, or unfold it.
+fn fold(collapsed: &mut std::collections::HashSet<String>, key: String) {
+    if !collapsed.remove(&key) {
+        collapsed.insert(key);
+    }
+}
+
 /// The rows the line cursor can be on: not the blank ones around the diff.
 fn cursor_range(rows: &[Row]) -> (usize, usize) {
     let first = rows.iter().position(|r| *r != Row::Gap).unwrap_or(0);
@@ -410,22 +503,30 @@ fn next_scope(scope: Scope, dir: isize) -> Scope {
     ALL[(i + dir).rem_euclid(ALL.len() as isize) as usize]
 }
 
-/// The theme and the diff view chosen in the app, read from eframe's storage (a JSON map of
-/// strings). Only read: the app writes that file whole.
-fn load_settings() -> ViewMode {
-    let saved = eframe::storage_dir("aftersight")
+/// The theme chosen in the terminal (`t`), in its own file next to eframe's storage.
+const THEME_FILE: &str = "tui-theme";
+
+/// The theme (the terminal's own choice, or else the app's) and the diff view chosen in the
+/// app. The app's are read from eframe's storage (a JSON map of strings), never written: the
+/// app writes that file whole.
+fn load_settings(dir: Option<&Path>) -> ViewMode {
+    let saved = dir
         .and_then(|dir| std::fs::read_to_string(dir.join("app.ron")).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .unwrap_or_default();
-    if let Some(id) = saved.get("theme").and_then(|v| v.as_str()) {
-        theme::set_theme(id);
+    let known = |id: &String| theme::PALETTES.iter().any(|p| p.id == id);
+    let own = dir.and_then(|dir| std::fs::read_to_string(dir.join(THEME_FILE)).ok()).map(|s| s.trim().to_owned());
+    let app = saved.get("theme").and_then(|v| v.as_str()).map(str::to_owned);
+    if let Some(id) = own.filter(known).or(app) {
+        theme::set_theme(&id);
     }
     saved.get("view").and_then(|v| v.as_str()).and_then(ViewMode::from_key).unwrap_or(ViewMode::Unified)
 }
 
 /// Run the terminal version on the repository at `path` until the user quits.
 pub fn run(path: &Path) -> Result<(), String> {
-    let view = load_settings();
+    let prefs = eframe::storage_dir("aftersight");
+    let view = load_settings(prefs.as_deref());
     let (tx, rx) = mpsc::channel();
     let wake = tx.clone();
     let mut app = App::with_waker(Arc::new(move || drop(wake.send(Msg::Wake))), view, true);
@@ -434,6 +535,7 @@ pub fn run(path: &Path) -> Result<(), String> {
         return Err(app.error.unwrap_or_else(|| format!("cannot open {}", path.display())));
     }
     let mut tui = Tui::new(app);
+    tui.prefs = prefs;
 
     let mut terminal = ratatui::init();
     let _ = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);

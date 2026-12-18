@@ -119,7 +119,7 @@ fn repo() -> TempRepo {
 fn shows_the_files_and_the_diff() {
     let mut h = Harness::open(repo());
     let screen = h.screen();
-    for text in ["AfterSight", "a.txt", "src/b.rs", "new.md", "TO REVIEW · 3", "0 of 3 reviewed"] {
+    for text in ["AfterSight", "a.txt", "src/b.rs", "new.md", "TO REVIEW 3", "0 of 3 reviewed"] {
         assert!(screen.contains(text), "{text:?} missing in:\n{screen}");
     }
     // Folders come first, as in the window.
@@ -205,14 +205,14 @@ fn marking_reviewed_moves_on_and_regroups() {
     assert!(h.tui.app.reviews.is_reviewed(h.tui.app.snapshot.as_ref().unwrap().files.iter().find(|f| f.path == first).unwrap()));
     assert_ne!(h.selected(), first);
     let screen = h.screen();
-    assert!(screen.contains("REVIEWED · 1") && screen.contains("1 of 3 reviewed"), "{screen}");
+    assert!(screen.contains("REVIEWED 1") && screen.contains("1 of 3 reviewed"), "{screen}");
 }
 
 #[test]
 fn clicking_a_file_selects_it() {
     let mut h = Harness::open(repo());
     let target = h.tui.app.visible_files()[2].path.clone();
-    let row = h.tui.list_rows.iter().position(|p| p.as_deref() == Some(target.as_str())).unwrap();
+    let row = h.tui.list_rows.iter().position(|r| *r == super::ListRow::File(target.clone())).unwrap();
     let area = h.tui.list_area;
     h.tui.mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -436,4 +436,81 @@ fn filtering_files() {
     h.press(KeyCode::Esc);
     assert_eq!(h.tui.app.filter, "", "Esc clears it");
     assert_eq!(h.tui.app.visible_files().len(), 3);
+}
+
+#[test]
+fn the_sidebar_is_a_tree_that_folds() {
+    let mut h = Harness::open(repo());
+    let screen = h.screen();
+    // Files under their folder, by name.
+    assert!(screen.contains("▾ src") && screen.contains("  M   b.rs "), "{screen}");
+    let click = |h: &mut Harness, row: super::ListRow| {
+        let at = h.tui.list_rows.iter().position(|r| *r == row).unwrap();
+        let area = h.tui.list_area;
+        h.tui.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x + 2,
+            row: area.y + at as u16,
+            modifiers: KeyModifiers::NONE,
+        });
+        h.frame();
+    };
+    // A folder folds with a click, and so does a section.
+    let folder = h.tui.list_rows.iter().find(|r| matches!(r, super::ListRow::Fold(k) if k.ends_with(":src/"))).cloned().unwrap();
+    click(&mut h, folder.clone());
+    assert!(h.screen().contains("▸ src") && !h.tui.list_rows.contains(&super::ListRow::File("src/b.rs".into())));
+    click(&mut h, folder);
+    assert!(h.tui.list_rows.contains(&super::ListRow::File("src/b.rs".into())));
+    click(&mut h, super::ListRow::Fold(crate::ui::sidebar::TODO_KEY.into()));
+    assert!(!h.tui.list_rows.iter().any(|r| matches!(r, super::ListRow::File(_))), "{}", h.screen());
+
+    // With everything reviewed, the empty section says so.
+    click(&mut h, super::ListRow::Fold(crate::ui::sidebar::TODO_KEY.into()));
+    for path in ["a.txt", "new.md", "src/b.rs"] {
+        h.tui.app.toggle_reviewed(path);
+    }
+    h.frame();
+    assert!(h.screen().contains("All files reviewed") && h.screen().contains("REVIEWED 3"), "{}", h.screen());
+}
+
+#[test]
+fn the_help_lists_the_keys() {
+    let mut h = Harness::open(repo());
+    h.press(KeyCode::Char('?'));
+    let screen = h.screen();
+    assert!(screen.contains("Keys") && screen.contains("comment on the whole change"), "{screen}");
+    h.press(KeyCode::Char('n'));
+    assert_eq!(h.tui.app.selected.as_deref(), Some("src/b.rs"), "keys do not reach the review behind it");
+    h.press(KeyCode::Char('q'));
+    assert!(h.tui.help.is_none() && !h.tui.quit, "q closes the help, not the app");
+}
+
+#[test]
+fn choosing_a_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::open(repo());
+    h.tui.prefs = Some(dir.path().to_owned());
+    let first = crate::theme::pal().id;
+
+    // Moving through the list shows each theme; Esc goes back.
+    h.press(KeyCode::Char('t'));
+    assert!(h.screen().contains("Dracula"), "{}", h.screen());
+    h.press(KeyCode::Char('j'));
+    assert_ne!(crate::theme::pal().id, first);
+    h.press(KeyCode::Esc);
+    assert_eq!(crate::theme::pal().id, first);
+    assert!(!dir.path().join(super::THEME_FILE).exists());
+
+    // Enter keeps it, and the next start uses it.
+    h.press(KeyCode::Char('t'));
+    h.press(KeyCode::Char('j'));
+    h.press(KeyCode::Char('j'));
+    let chosen = crate::theme::pal().id;
+    h.press(KeyCode::Enter);
+    assert!(h.tui.themes.is_none());
+    assert_eq!(std::fs::read_to_string(dir.path().join(super::THEME_FILE)).unwrap(), chosen);
+    crate::theme::set_theme(first);
+    super::load_settings(Some(dir.path()));
+    assert_eq!(crate::theme::pal().id, chosen);
+    crate::theme::set_theme(first);
 }

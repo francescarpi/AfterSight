@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::Tui;
+use super::{ListRow, Tui};
 use crate::app::ViewMode;
 use crate::diff::{self, LineKind, Row};
 use crate::git::{FileEntry, Scope};
@@ -69,6 +69,10 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
         comment_panel(tui, f, area);
     } else if let Some(i) = tui.list {
         drafts_panel(tui, f, area, i);
+    } else if tui.help.is_some() {
+        help_panel(tui, f, area);
+    } else if let Some(picker) = &tui.themes {
+        themes_panel(f, area, picker.selected);
     }
 }
 
@@ -156,7 +160,7 @@ fn stats_text(file: &FileEntry, scope: Scope) -> (String, String) {
     }
 }
 
-fn file_row(tui: &Tui, file: &FileEntry, width: usize) -> Line<'static> {
+fn file_row(tui: &Tui, file: &FileEntry, width: usize, indent: usize) -> Line<'static> {
     let p = pal();
     let app = &tui.app;
     let (letter_fg, _) = theme::status_colors(file.kind(app.scope));
@@ -169,20 +173,15 @@ fn file_row(tui: &Tui, file: &FileEntry, width: usize) -> Line<'static> {
     };
     let (added, deleted) = stats_text(file, app.scope);
     let stats_w = added.chars().count() + deleted.chars().count() + 2;
-    let path_w = width.saturating_sub(5 + stats_w);
-    let shown = tail(&file.path, path_w);
-    let name_len = file.file_name().chars().count().min(shown.chars().count());
-    let split = shown.chars().count() - name_len;
-    let dir: String = shown.chars().take(split).collect();
-    let name: String = shown.chars().skip(split).collect();
-    let pad = width.saturating_sub(5 + shown.chars().count() + stats_w);
+    let fixed = 5 + indent + stats_w;
+    let name = tail(file.file_name(), width.saturating_sub(fixed));
+    let pad = width.saturating_sub(fixed + name.width());
     let mut line = Line::from(vec![
-        Span::raw(" "),
+        Span::raw(" ".repeat(indent + 1)),
         Span::styled(file.kind(app.scope).letter(), fg(letter_fg).add_modifier(Modifier::BOLD)),
         Span::raw(" "),
         Span::styled(mark, mark_style),
         Span::raw(" "),
-        Span::styled(dir, fg(p.muted)),
         Span::styled(name, fg(p.text)),
         Span::raw(" ".repeat(pad + 1)),
         Span::styled(added, fg(p.add)),
@@ -230,25 +229,55 @@ fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
         return;
     }
 
-    // Sections, in the order `n` / `p` follow: still to review, then reviewed.
-    let mut rows: Vec<(Line, Option<String>)> = Vec::new();
-    let pending = files.iter().filter(|f| !tui.app.reviews.is_reviewed(f)).count();
-    for (reviewed, title, count) in [(false, "TO REVIEW", pending), (true, "REVIEWED", files.len() - pending)] {
-        if count == 0 {
+    // As in the window: sections (still to review, then reviewed; the order `n` / `p` follow),
+    // each with its folders; both fold with a click.
+    use crate::ui::sidebar::{DONE_KEY, TODO_KEY};
+    let collapsed = |key: &str| tui.app.collapsed_dirs.contains(key);
+    let chevron = |folded: bool| if folded { "▸" } else { "▾" };
+    let mut rows: Vec<(Line, ListRow)> = Vec::new();
+    let (done, todo): (Vec<&FileEntry>, Vec<&FileEntry>) = files.iter().partition(|f| tui.app.reviews.is_reviewed(f));
+    for (reviewed, list, key) in [(false, &todo, TODO_KEY), (true, &done, DONE_KEY)] {
+        if reviewed && list.is_empty() {
             continue;
         }
         if !rows.is_empty() {
-            rows.push((Line::default(), None));
+            rows.push((Line::default(), ListRow::None));
         }
-        rows.push((Line::styled(format!(" {title} · {count}"), fg(p.faint).add_modifier(Modifier::BOLD)), None));
-        for file in files.iter().filter(|f| tui.app.reviews.is_reviewed(f) == reviewed) {
-            rows.push((file_row(tui, file, width), Some(file.path.clone())));
+        let title = if reviewed { "REVIEWED" } else { "TO REVIEW" };
+        let count_color = if reviewed { p.add } else { p.faint };
+        rows.push((
+            Line::from(vec![
+                Span::styled(format!(" {} {title} ", chevron(collapsed(key))), fg(p.muted).add_modifier(Modifier::BOLD)),
+                Span::styled(list.len().to_string(), fg(count_color)),
+            ]),
+            ListRow::Fold(key.to_owned()),
+        ));
+        if collapsed(key) {
+            continue;
+        }
+        if list.is_empty() {
+            rows.push((Line::from(vec![Span::styled("   ✓ ", fg(p.add)), Span::styled("All files reviewed", fg(p.muted))]), ListRow::None));
+        }
+        let mut current_dir = None;
+        for file in list.iter() {
+            let dir = file.dir();
+            let dir_key = format!("{key}:{dir}");
+            if !dir.is_empty() && current_dir != Some(dir) {
+                let shown = tail(dir.trim_end_matches('/'), width.saturating_sub(6));
+                rows.push((Line::styled(format!("   {} {shown}", chevron(collapsed(&dir_key))), fg(p.muted)), ListRow::Fold(dir_key.clone())));
+            }
+            current_dir = Some(dir);
+            if !dir.is_empty() && collapsed(&dir_key) {
+                continue;
+            }
+            let indent = if dir.is_empty() { 0 } else { 2 };
+            rows.push((file_row(tui, file, width, indent), ListRow::File(file.path.clone())));
         }
     }
 
-    // Keep the selected file in sight, with its section title when there is room.
+    // Keep the selected file in sight, with the row above it when there is room.
     let height = list.height as usize;
-    let selected = rows.iter().position(|(_, path)| path.is_some() && path.as_deref() == tui.app.selected.as_deref());
+    let selected = rows.iter().position(|(_, r)| matches!(r, ListRow::File(p) if Some(p) == tui.app.selected.as_ref()));
     if let Some(i) = selected {
         if i < tui.list_offset + 1 {
             tui.list_offset = i.saturating_sub(1);
@@ -257,8 +286,8 @@ fn sidebar(tui: &mut Tui, f: &mut Frame, area: Rect) {
         }
     }
     tui.list_offset = tui.list_offset.min(rows.len().saturating_sub(height));
-    let shown: Vec<(Line, Option<String>)> = rows.into_iter().skip(tui.list_offset).take(height).collect();
-    tui.list_rows = shown.iter().map(|(_, path)| path.clone()).collect();
+    let shown: Vec<(Line, ListRow)> = rows.into_iter().skip(tui.list_offset).take(height).collect();
+    tui.list_rows = shown.iter().map(|(_, r)| r.clone()).collect();
     tui.list_area = list;
     f.render_widget(Paragraph::new(shown.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), list);
 }
@@ -610,6 +639,10 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
             let more = format!("show {} more lines", hidden.min(diff::EXPAND_STEP));
             let keys = if tui.app.comment.is_some() {
                 vec![key("Esc", "done"), key("Enter", "new line")]
+            } else if tui.help.is_some() {
+                vec![key("j/k", "scroll"), key("Esc", "close")]
+            } else if tui.themes.is_some() {
+                vec![key("j/k", "try"), key("Enter", "keep"), key("Esc", "go back")]
             } else if tui.filtering {
                 vec![key("↑/↓", "file"), key("Enter", "done"), key("Ctrl+U", "clear")]
             } else if hidden > 0 {
@@ -622,13 +655,13 @@ fn status_bar(tui: &Tui, f: &mut Frame, area: Rect) {
                 vec![
                     key("n/p", "file"),
                     key("j/k", "line"),
-                    key("h/l", "sideways"),
-                    key("1-3", "scope"),
                     key("r", "reviewed"),
                     key("v", "view"),
                     key("/", "filter"),
                     key("V", "pick lines"),
                     key("c", "comment"),
+                    key("t", "theme"),
+                    key("?", "help"),
                     key("q", "quit"),
                 ]
             };
@@ -744,5 +777,94 @@ fn drafts_panel(tui: &Tui, f: &mut Frame, area: Rect, selected: usize) {
         lines.push(Line::styled(tail(&d.place(), width), fg(p.muted)).style(style));
         lines.push(Line::styled(tail_end(text, width), fg(p.text)).style(style));
     }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// Every key, by what it is for.
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    ("Files", &[
+        ("n / p", "next / previous file (pending ones first)"),
+        ("r", "mark as reviewed, and go to the next one to review"),
+        ("1 2 3, Tab", "All, Staged or Unstaged changes"),
+        ("/", "filter files (Esc afterwards clears it)"),
+        ("click", "a file to show it, a section or folder to fold it"),
+    ]),
+    ("Diff", &[
+        ("j / k, ↓ ↑", "line cursor (g / G first / last)"),
+        ("Space, PgDn PgUp", "a page down / up (Ctrl+D Ctrl+U half)"),
+        ("h / l, ← →", "scroll sideways"),
+        ("v", "unified or side by side"),
+        ("e / E", "on a hunk header: 20 more unchanged lines / all"),
+    ]),
+    ("Comments for the agent", &[
+        ("V", "pick lines from the cursor (drag with the mouse too)"),
+        ("c", "comment on the picked lines, or on the file"),
+        ("C", "comment on the whole change"),
+        ("L", "list the comments, to open one again"),
+        ("Esc", "close a comment: it is kept (an empty one is removed)"),
+    ]),
+    ("Other", &[
+        ("t", "theme"),
+        ("Ctrl+R", "read the repository again"),
+        ("?", "this help"),
+        ("q, Ctrl+C", "quit"),
+    ]),
+];
+
+fn help_panel(tui: &mut Tui, f: &mut Frame, area: Rect) {
+    let p = pal();
+    let key_w = HELP.iter().flat_map(|(_, keys)| keys.iter()).map(|(k, _)| k.width()).max().unwrap_or(0) + 2;
+    let mut lines = Vec::new();
+    for (i, (title, keys)) in HELP.iter().enumerate() {
+        if i > 0 {
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(title.to_uppercase(), fg(p.muted).add_modifier(Modifier::BOLD)));
+        for (k, what) in keys.iter() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{k:<key_w$}"), fg(p.accent)),
+                Span::styled(what.to_string(), fg(p.text)),
+            ]));
+        }
+    }
+    let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let rect = centered(area, 76.min(area.width.saturating_sub(4)), height);
+    let scrolls = lines.len() + 2 > height as usize;
+    let inner = panel(f, rect, if scrolls { "Keys · j/k for more" } else { "Keys" });
+    let max = lines.len().saturating_sub(inner.height as usize);
+    let offset = tui.help.unwrap_or(0).min(max);
+    tui.help = Some(offset);
+    f.render_widget(Paragraph::new(lines.into_iter().skip(offset).collect::<Vec<_>>()), inner);
+}
+
+/// The themes, each with a sample of its colors; the selected one is the one on screen.
+fn themes_panel(f: &mut Frame, area: Rect, selected: usize) {
+    let p = pal();
+    let rows = (area.height as usize).saturating_sub(6).max(3);
+    let height = theme::PALETTES.len().min(rows) as u16 + 2;
+    let rect = centered(area, 52.min(area.width.saturating_sub(4)), height);
+    let inner = panel(f, rect, "Theme");
+    let first = (selected + 1).saturating_sub(rows);
+    let name_w = theme::PALETTES.iter().map(|t| t.name.width()).max().unwrap_or(0);
+    let lines: Vec<Line> = (theme::PALETTES.iter().enumerate().skip(first).take(rows))
+        .map(|(i, t)| {
+            let on = i == selected;
+            let mut spans = vec![
+                Span::styled(if on { "● " } else { "  " }, fg(p.accent)),
+                Span::styled(format!("{:<name_w$}  ", t.name), fg(p.text)),
+            ];
+            // The theme's own colors, on its own background.
+            for color in [t.text, t.accent, t.add, t.del, t.syntax.keyword, t.syntax.string] {
+                let [r, g, b, _] = color.to_srgba_unmultiplied();
+                let [br, bg, bb, _] = t.bg.to_srgba_unmultiplied();
+                spans.push(Span::styled("■", Style::new().fg(Color::Rgb(r, g, b)).bg(Color::Rgb(br, bg, bb))));
+            }
+            spans.push(Span::styled(if t.dark { "  dark" } else { "  light" }, fg(p.faint)));
+            let used: usize = spans.iter().map(|s| s.width()).sum();
+            spans.push(Span::raw(" ".repeat((inner.width as usize).saturating_sub(used))));
+            let line = Line::from(spans);
+            if on { line.style(Style::new().bg(c(p.selected))) } else { line }
+        })
+        .collect();
     f.render_widget(Paragraph::new(lines), inner);
 }

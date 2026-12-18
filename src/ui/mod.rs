@@ -3,7 +3,7 @@
 pub mod diff_view;
 pub mod handoff;
 pub mod settings;
-mod sidebar;
+pub mod sidebar;
 mod update;
 
 use eframe::egui::{
