@@ -28,7 +28,8 @@ Usage:
   aftersight mcp install [AGENT...]
                                Add that server to your agents: asks which, or name
                                them (claude, opencode, codex, gemini, copilot, cursor, all)
-  aftersight --help | --version
+  aftersight version            Say which version this is (also --version)
+  aftersight --help
 
 PATH is the repository or any folder in it; for wait and status, the current folder by
 default. To open a folder called like a command, write ./wait.
@@ -59,7 +60,7 @@ pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cmd, 
     let name = first.to_string_lossy().into_owned();
     let cmd = match name.as_str() {
         "-h" | "--help" => Cmd::Help,
-        "-V" | "--version" => Cmd::Version,
+        "version" | "-V" | "--version" => Cmd::Version,
         "mcp" => match args.next() {
             None => Cmd::Mcp,
             Some(a) if a == "install" => Cmd::McpInstall(args.by_ref().map(|a| a.to_string_lossy().into_owned()).collect()),
@@ -251,6 +252,10 @@ mod tests {
         assert!(p(&["review-in", "tv"]).is_err());
         assert!(p(&["review-in", "window", "x"]).is_err());
         assert_eq!(p(&["status"]), Ok(Cmd::Status(".".into())));
+        for version in ["version", "--version", "-V"] {
+            assert_eq!(p(&[version]), Ok(Cmd::Version), "{version}");
+        }
+        assert!(p(&["version", "x"]).is_err());
         assert_eq!(
             p(&["wait", "-m", "Did x", "/repo", "--timeout", "5", "--no-open"]),
             Ok(Cmd::Wait {

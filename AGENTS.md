@@ -14,7 +14,7 @@ Spanish.
 ```sh
 cargo run -- /path/to/repo   # open that repo (any subfolder works)
 cargo run                    # no path: reopens the last repository, or asks for one
-cargo run -- --help          # the commands without a window (wait, status, mcp, tui, review-in)
+cargo run -- --help          # the commands without a window (wait, status, mcp, tui, review-in, version)
 cargo run -- tui [PATH]      # the terminal version (default: the current folder)
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting

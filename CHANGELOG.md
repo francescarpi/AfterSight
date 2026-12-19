@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- `aftersight version` says which version is installed, like `aftersight --version`.
+
 ## 0.7.0 - 2026-12-19
 
 - `aftersight tui` starts with the diff view (unified or side by side) and the reduced sidebar
