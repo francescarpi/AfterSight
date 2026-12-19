@@ -182,7 +182,7 @@ pub fn open_app(root: &Path) -> Result<(), String> {
     if ipc::send(&Message::Open { path: root.to_owned(), quiet: true }) {
         return Ok(());
     }
-    let exe = std::env::current_exe().map_err(|e| format!("could not find the app: {e}"))?;
+    let exe = own_path().map_err(|e| format!("could not find the app: {e}"))?;
     let mut command = match bundle_of(&exe) {
         // Through the system, so it runs as the app and not as part of the agent.
         Some(bundle) => {
@@ -203,6 +203,16 @@ pub fn open_app(root: &Path) -> Result<(), String> {
     command.spawn().map(drop).map_err(|e| format!("could not start the app: {e}"))
 }
 
+/// The path of this binary, as it was started but without doubled slashes or `.` (a PATH
+/// entry ending in `/` gives `…/bin//aftersight`). Links are kept: that path is the user's.
+pub fn own_path() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(|exe| clean(&exe))
+}
+
+fn clean(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 /// `…/AfterSight.app` when `exe` is inside a macOS bundle.
 pub fn bundle_of(exe: &Path) -> Option<&Path> {
     let bundle = exe.parent()?.parent()?.parent()?;
@@ -211,6 +221,16 @@ pub fn bundle_of(exe: &Path) -> Option<&Path> {
 
 #[cfg(test)]
 mod tests {
+    /// A PATH entry with a trailing slash gives `…/bin//aftersight`: that is the path agents
+    /// would register.
+    #[test]
+    fn own_path_is_clean() {
+        assert_eq!(clean(Path::new("/Users/me/.local/bin//aftersight")), Path::new("/Users/me/.local/bin/aftersight"));
+        assert_eq!(clean(Path::new("/opt/./bin/aftersight")), Path::new("/opt/bin/aftersight"));
+        // Links are not followed: the user picked that path.
+        assert_eq!(clean(Path::new("/usr/local/bin/aftersight")), Path::new("/usr/local/bin/aftersight"));
+    }
+
     use super::*;
 
     fn p(args: &[&str]) -> Result<Cmd, String> {

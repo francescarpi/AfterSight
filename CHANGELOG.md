@@ -10,6 +10,9 @@ turns that section into the next version and its release notes.
 
 - `aftersight tui` starts with the diff view (unified or side by side) and the reduced sidebar
   last chosen in the window, and the window with the ones last chosen in the terminal.
+- `aftersight mcp install` registers a clean path (`…/bin/aftersight`, not `…/bin//aftersight`)
+  when the folder is on your `PATH` with a trailing slash, and in that case agents ask you to run
+  plain `aftersight tui` instead of the full path.
 
 ## 0.6.0 - 2026-12-18
 

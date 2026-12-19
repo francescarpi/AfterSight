@@ -207,7 +207,7 @@ pub fn install(names: &[String]) -> Result<(), String> {
         return Err(format!("say which agents, or all (found: {})", ids()));
     };
 
-    let exe = std::env::current_exe().map_err(|e| format!("could not find our own path: {e}"))?;
+    let exe = crate::cli::own_path().map_err(|e| format!("could not find our own path: {e}"))?;
     let exe = exe.to_str().ok_or("our own path is not valid text")?;
     let home = std::env::home_dir().unwrap_or_else(PathBuf::new);
     let mut failed = 0;

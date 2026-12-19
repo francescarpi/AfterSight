@@ -60,13 +60,18 @@ impl ReviewIn {
 /// The command the user runs to review `root` in the terminal: this same binary, so it works
 /// when `aftersight` is not on the PATH (as in the macOS bundle).
 pub fn tui_command(root: &Path) -> String {
-    let exe = std::env::current_exe().ok().filter(|e| e.file_name().is_some_and(|n| n == "aftersight"));
-    let on_path = exe.as_ref().is_some_and(|e| which("aftersight").as_deref() == Some(e.as_path()));
-    let program = match exe {
-        Some(exe) if !on_path => quote(&exe.to_string_lossy()),
+    let exe = crate::cli::own_path().ok().filter(|e| e.file_name().is_some_and(|n| n == "aftersight"));
+    format!("{} tui {}", program(exe, which("aftersight")), quote(&root.to_string_lossy()))
+}
+
+/// How to call `exe`: by name when it is the `aftersight` on the PATH (`found`), however
+/// either was reached; else by its path.
+fn program(exe: Option<PathBuf>, found: Option<PathBuf>) -> String {
+    let same = |exe: &Path| exe.canonicalize().ok().is_some_and(|e| found.as_deref() == Some(e.as_path()));
+    match exe {
+        Some(exe) if !same(&exe) => quote(&exe.to_string_lossy()),
         _ => "aftersight".to_owned(),
-    };
-    format!("{program} tui {}", quote(&root.to_string_lossy()))
+    }
 }
 
 /// `name` as found on the PATH.
@@ -86,6 +91,20 @@ fn quote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The binary on the PATH is named as `aftersight`, however it was reached.
+    #[test]
+    fn the_binary_on_the_path_is_called_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("aftersight");
+        std::fs::write(&exe, "").unwrap();
+        let found = Some(exe.canonicalize().unwrap());
+        let reached = PathBuf::from(format!("{}//aftersight", dir.path().display()));
+        assert_eq!(program(Some(reached), found.clone()), "aftersight");
+        let other = dir.path().join("elsewhere/aftersight");
+        assert_eq!(program(Some(other.clone()), found), other.to_string_lossy());
+        assert_eq!(program(Some(exe), None), dir.path().join("aftersight").to_string_lossy());
+    }
+
     use super::*;
 
     #[test]
