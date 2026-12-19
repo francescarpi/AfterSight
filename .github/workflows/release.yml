@@ -1,0 +1,104 @@
+# Builds a release when a version tag is pushed (scripts/release.sh does that): tests, the
+# signed and notarized macOS downloads, and a draft release with the notes from
+# CHANGELOG.md. The draft is published by hand; until then installed apps do not see it.
+#
+# Signing happens in the "release" environment, which holds the secrets and waits for the
+# maintainer's approval:
+#   MACOS_CERTIFICATE           the Developer ID Application certificate and its key, a .p12 in base64
+#   MACOS_CERTIFICATE_PASSWORD  the password of that .p12
+#   NOTARY_KEY                  the App Store Connect API key (.p8), in base64
+#   NOTARY_KEY_ID               its key ID
+#   NOTARY_ISSUER_ID            its issuer ID
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+
+  build:
+    name: Build, sign and notarize
+    needs: test
+    runs-on: macos-14
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Put the certificate in a keychain of its own
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application" ||
+            { echo "::error::MACOS_CERTIFICATE has no Developer ID Application identity"; exit 1; }
+
+      - name: Put the notary key in a file
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_FILE: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: scripts/package-macos.sh "${GITHUB_REF_NAME#v}" --notarize
+
+      - name: Forget the certificate and the key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: target/bundle/*-macos-arm64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          scripts/release-notes.sh "$version" > notes.md
+          [[ -s notes.md ]] || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --draft --verify-tag \
+            --title "AfterSight $version" --notes-file notes.md

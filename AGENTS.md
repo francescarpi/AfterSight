@@ -19,7 +19,8 @@ cargo run -- tui [PATH]      # the terminal version (default: the current folder
 cargo test                   # all tests (unit, git, headless UI)
 cargo test -q time_load -- --ignored --nocapture   # times git / parsing / highlighting
 scripts/bundle-macos.sh      # builds target/bundle/AfterSight.app (--install, --sign)
-scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
+scripts/release.sh 0.8.0     # starts a release: version, commit, tag (--dry-run to try it)
+scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--notarize too)
 ```
 
 - A change users will notice gets a line under *Unreleased* in `CHANGELOG.md`, in the same commit.
@@ -75,7 +76,10 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | `docs/explainer.mp4`, `docs/explainer.png` | README video: the review flow with an agent, hand-drawn (and its poster, a frame with a play button). Made with `design/explainer.py`. |
 | `assets/icon.png` | Window / Dock icon (1024 px, rendered from `design/icon.svg`); also the source of the `.icns`. |
 | `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, signature. |
-| `scripts/release.sh` | Publishes a version: tests, signed and notarized app, commit, tag, GitHub release. |
+| `scripts/release.sh` | Starts a release on the maintainer's Mac: checks, version, tests, commit, tag, push. |
+| `scripts/package-macos.sh` | The release's two zips: app and binary signed, optionally notarized (API key or keychain profile). |
+| `scripts/release-notes.sh` | A section of `CHANGELOG.md`, as release notes. |
+| `.github/workflows/` | `ci.yml` (build with warnings as errors and test, on every push to main and pull request) and `release.yml` (on a `v*` tag: test, sign and notarize, draft release). |
 | `CHANGELOG.md` | What changed in each version; its *Unreleased* section becomes the next release notes. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
@@ -361,10 +365,17 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
   default, which is good for this Mac; `--sign` uses the Developer ID certificate.
 - **Versions**: semantic versioning; `Cargo.toml` is the only place with the number. Before
   1.0, features raise the middle number and fixes the last one. Tags are `v0.2.0`.
-- **Releases are made on the maintainer's Mac** with `scripts/release.sh`, not in GitHub
-  Actions, so the certificate and the notarizing credentials (a `notarytool` keychain profile
-  called `aftersight`) never leave it. Nothing is committed or pushed until the app is
-  built, signed and notarized, and the script asks before publishing. The assets are
+- **Releases are built by GitHub Actions** (`release.yml`), started from the maintainer's Mac:
+  `scripts/release.sh` checks, sets the version, dates the CHANGELOG, runs the tests, asks, and
+  pushes the "Release x.y.z" commit with its `vx.y.z` tag. The workflow tests again, builds,
+  signs and notarizes (`package-macos.sh`) and makes a **draft** release with the notes
+  (`release-notes.sh`); the maintainer publishes it by hand, and until then installed apps do
+  not see it (`releases/latest` skips drafts). Two human gates: the signing job runs in the
+  `release` environment, which holds the secrets (certificate as a base64 `.p12` and its
+  password, App Store Connect API key in base64 with its key and issuer IDs; listed at the top of
+  `release.yml`) and waits for the maintainer's approval; and the draft. A build that fails
+  after the push needs a new version (the commit is on main); a passing re-run of the failed
+  jobs is fine for flaky ones. The assets are
   `AfterSight-<version>-macos-arm64.zip` (the app) and `aftersight-cli-<version>-macos-arm64.zip`
   (the same binary by itself, signed with the app's identifier `dev.aftersight.app` and
   notarized, without a ticket inside: a bare binary cannot hold one). Only for Apple Silicon, for

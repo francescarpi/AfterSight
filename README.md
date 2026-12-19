@@ -195,13 +195,16 @@ cargo test                                          # unit, git and headless UI 
 cargo test -q time_load -- --ignored --nocapture    # times git / parsing / highlighting
 ```
 
-To publish a version (maintainer only: it needs the signing certificate), write what changed
-under *Unreleased* in [`CHANGELOG.md`](CHANGELOG.md) and run:
+To publish a version (maintainer only), write what changed under *Unreleased* in
+[`CHANGELOG.md`](CHANGELOG.md) and run:
 
 ```sh
-scripts/release.sh 0.2.0 --dry-run   # builds and signs, sends nothing
-scripts/release.sh 0.2.0             # tests, signs, notarizes, asks, then tags and publishes
+scripts/release.sh 0.8.0 --dry-run   # shows the notes, changes nothing
+scripts/release.sh 0.8.0             # tests, asks, then pushes the version commit and its tag
 ```
+
+GitHub Actions then tests, signs and notarizes the app (after approving the `release`
+environment) and leaves a draft release to publish.
 
 See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind it.
 
