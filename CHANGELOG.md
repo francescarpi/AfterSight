@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-19
+
 - Downloads for Linux and Windows, on x86_64 and ARM: the binary, with the window and the
   terminal versions.
 
