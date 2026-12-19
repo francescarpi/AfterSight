@@ -44,7 +44,7 @@ what you see is exactly what `git diff` shows.
   changes again, its mark is dropped and it is flagged as *changed since review*. Marks are
   stored inside `.git`, so your working tree stays clean.
 - **Works with coding agents**: an agent asks for a review, gets your comments, and only
-  suggests a commit once everything is reviewed ([see below](#reviewing-what-a-coding-agent-did)).
+  suggests a commit once everything is reviewed ([see the video](#reviewing-what-a-coding-agent-did)).
 - **Window and terminal share everything**: marks, comments, agent reviews, and the
   view and sidebar you last chose.
 - **One window per repository**, with *Open Recent*; the last repository opens again on start.
@@ -127,6 +127,11 @@ In the terminal, the mouse also scrolls the diff and picks files; side by side, 
 lines on the half you click. A click on a section or folder folds it in both versions.
 
 ## Reviewing what a coding agent did
+
+<p align="center">
+  <a href="docs/explainer.mp4"><img src="docs/explainer.png" width="720" alt="Video: how a review with a coding agent works, in 77 seconds"></a>
+  <br><sub>How it works, in 77 seconds (click to play)</sub>
+</p>
 
 Add AfterSight's MCP server to the agents you have installed (Claude Code, opencode, Codex
 CLI, Gemini CLI, GitHub Copilot CLI, Cursor). It asks which ones:
