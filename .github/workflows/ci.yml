@@ -22,10 +22,14 @@ jobs:
           - { name: macOS, runner: macos-latest }
           - { name: Linux x86_64, runner: ubuntu-22.04 }
           - { name: Linux ARM, runner: ubuntu-22.04-arm }
+          - { name: Windows x86_64, runner: windows-latest }
+          - { name: Windows ARM, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     env:
       RUSTFLAGS: -D warnings
     steps:
+      # Windows runners would check the files out with CRLF line endings.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

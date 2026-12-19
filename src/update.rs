@@ -405,10 +405,10 @@ mod tests {
 
     #[test]
     fn what_is_updated() {
-        assert_eq!(
-            Target::of(Path::new("/Applications/AfterSight.app/Contents/MacOS/aftersight")),
-            Some(Target::App("/Applications/AfterSight.app".into()))
-        );
+        // Bundles exist on macOS only; elsewhere that path is a binary like any other.
+        let in_bundle = Path::new("/Applications/AfterSight.app/Contents/MacOS/aftersight");
+        let bundle = if cfg!(target_os = "macos") { Target::App("/Applications/AfterSight.app".into()) } else { Target::Binary(in_bundle.into()) };
+        assert_eq!(Target::of(in_bundle), Some(bundle));
         assert_eq!(Target::of(Path::new("/Users/me/.local/bin/aftersight")), Some(Target::Binary("/Users/me/.local/bin/aftersight".into())));
         for built in [
             "/code/aftersight/target/debug/aftersight",

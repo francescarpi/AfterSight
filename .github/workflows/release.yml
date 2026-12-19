@@ -1,6 +1,6 @@
 # Builds a release when a version tag is pushed (scripts/release.sh does that): tests, the
-# signed and notarized macOS downloads, the Linux ones (x86_64 and ARM), and a draft release
-# with the notes from CHANGELOG.md. The draft is published by hand; until then installed apps do not see it.
+# signed and notarized macOS downloads, the Linux and Windows ones (x86_64 and ARM), and a
+# draft release with the notes from CHANGELOG.md. The draft is published by hand; until then installed apps do not see it.
 #
 # Signing happens in the "release" environment, which holds the secrets and waits for the
 # maintainer's approval:
@@ -81,30 +81,37 @@ jobs:
           path: target/bundle/*-macos-arm64.zip
           if-no-files-found: error
 
-  linux:
-    name: Build for Linux (${{ matrix.arch }})
+  others:
+    name: Build for ${{ matrix.name }}
     needs: test
     strategy:
       matrix:
         include:
           # The oldest Ubuntu runners, so the binary runs on older glibc versions too.
-          - { arch: x86_64, runner: ubuntu-22.04 }
-          - { arch: arm64, runner: ubuntu-22.04-arm }
+          - { name: Linux x86_64, runner: ubuntu-22.04, script: package-linux.sh, ext: tar.gz }
+          - { name: Linux ARM, runner: ubuntu-22.04-arm, script: package-linux.sh, ext: tar.gz }
+          - { name: Windows x86_64, runner: windows-latest, script: package-windows.sh, ext: zip }
+          - { name: Windows ARM, runner: windows-11-arm, script: package-windows.sh, ext: zip }
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      # Windows runners would check the files out with CRLF line endings.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
-      - run: scripts/package-linux.sh "${GITHUB_REF_NAME#v}"
+      - run: scripts/${{ matrix.script }} "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
-          path: target/bundle/*-linux-*.tar.gz
+          name: ${{ matrix.runner }}
+          path: target/bundle/aftersight-*.${{ matrix.ext }}
           if-no-files-found: error
 
   publish:
     name: Draft the release
-    needs: [build, linux]
+    needs: [build, others]
     runs-on: ubuntu-latest
     permissions:
       contents: write

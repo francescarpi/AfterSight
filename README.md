@@ -72,8 +72,15 @@ Linux (x86_64 or ARM):
   binary, window and terminal versions in one. Unpack it somewhere on your `PATH`, such as
   `~/.local/bin`. It does not update itself: download the new version.
 
-All of them need `git` on the `PATH`. Mostly used on macOS so far; Windows has not been
-tested yet.
+Windows (x86_64 or ARM):
+
+- `aftersight-<version>-windows-x86_64.zip` or `aftersight-<version>-windows-arm64.zip`:
+  `aftersight.exe`, window and terminal versions in one. Unzip it into a folder on your `PATH`.
+  It does not update itself, and each launch opens its own window instead of reusing the app
+  already open.
+
+All of them need `git` on the `PATH`. Mostly used on macOS so far; Linux and Windows are built
+and tested automatically, but little used.
 
 ### From source
 
@@ -219,7 +226,7 @@ See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind
 
 - Watch the file system instead of polling.
 - Stage / unstage from the app.
-- Test on Windows, and use it more on Linux.
+- Use it more on Linux and Windows.
 
 ## License
 

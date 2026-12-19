@@ -31,5 +31,10 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSView", "NSResponder", "NSButton", "NSControl"] }
 objc2-foundation = "0.3"
 
+# Consoles on Windows: leaving the one opened for a double-clicked binary (main.rs), and
+# starting the app for an agent without one (cli.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Threading"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"

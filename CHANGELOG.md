@@ -8,7 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
-- Downloads for Linux, on x86_64 and ARM: the binary, with the window and the terminal versions.
+- Downloads for Linux and Windows, on x86_64 and ARM: the binary, with the window and the
+  terminal versions.
 
 - In `aftersight tui`, drag the line beside the file list to make the list wider or narrower,
   like in the window. The width is kept for next time.

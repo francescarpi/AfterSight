@@ -14,6 +14,8 @@ pub enum Message {
     Activate,
 }
 
+// Without a socket (only on Unix) nothing sends or reads messages.
+#[cfg_attr(not(unix), allow(dead_code))]
 impl Message {
     fn encode(&self) -> String {
         match self {

@@ -45,6 +45,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    #[cfg(windows)]
+    leave_own_console();
     let result = eframe::run_native(
         "aftersight",
         eframe::NativeOptions { viewport: shell::viewport_builder(), ..Default::default() },
@@ -53,5 +55,19 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => cli::fail(&e.to_string()),
+    }
+}
+
+/// The binary is a console program, so the commands and the terminal version can write to the
+/// terminal they run in. Started from Explorer, Windows opens a console just for it, which would
+/// stay open behind the window: it is closed when no other program shares it.
+#[cfg(windows)]
+fn leave_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut processes = [0u32; 2];
+    // SAFETY: the buffer is as long as the length passed.
+    if unsafe { GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) } == 1 {
+        // SAFETY: nothing of ours holds the console's handles past this point.
+        unsafe { FreeConsole() };
     }
 }

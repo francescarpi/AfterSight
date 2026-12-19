@@ -197,6 +197,12 @@ pub fn open_app(root: &Path) -> Result<(), String> {
             // Its own process group: it outlives the agent's command.
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut c, 0);
+            // On Windows: no console of its own, and none shared with the agent's command.
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+                std::os::windows::process::CommandExt::creation_flags(&mut c, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+            }
             c
         }
     };
