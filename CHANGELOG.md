@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-19
+
 - Releases are now built, signed and notarized by GitHub Actions. Nothing changes in the app.
 
 ## 0.7.1 - 2026-12-19
