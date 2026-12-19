@@ -1,9 +1,10 @@
 # Builds a release when a version tag is pushed (scripts/release.sh does that): tests, the
 # signed and notarized macOS downloads, the Linux and Windows ones (x86_64 and ARM), and a
-# draft release with the notes from CHANGELOG.md. The draft is published by hand; until then installed apps do not see it.
+# draft release with the notes from CHANGELOG.md. The draft is published by hand; until then
+# installed apps do not see it.
 #
-# Signing happens in the "release" environment, which holds the secrets and waits for the
-# maintainer's approval:
+# Signing happens in the "release" environment, which holds the secrets and only lets `v*`
+# tags use them (no approval: a release signs and notarizes by itself):
 #   MACOS_CERTIFICATE           the Developer ID Application certificate and its key, a .p12 in base64
 #   MACOS_CERTIFICATE_PASSWORD  the password of that .p12
 #   NOTARY_KEY                  the App Store Connect API key (.p8), in base64

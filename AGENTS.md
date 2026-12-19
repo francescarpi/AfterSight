@@ -376,10 +376,11 @@ scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--nota
   pushes the "Release x.y.z" commit with its `vx.y.z` tag. The workflow tests again, builds,
   signs and notarizes (`package-macos.sh`) and makes a **draft** release with the notes
   (`release-notes.sh`); the maintainer publishes it by hand, and until then installed apps do
-  not see it (`releases/latest` skips drafts). Two human gates: the signing job runs in the
-  `release` environment, which holds the secrets (certificate as a base64 `.p12` and its
+  not see it (`releases/latest` skips drafts). One human gate, the draft: the signing job runs in
+  the `release` environment, which holds the secrets (certificate as a base64 `.p12` and its
   password, App Store Connect API key in base64 with its key and issuer IDs; listed at the top of
-  `release.yml`) and waits for the maintainer's approval; and the draft. A build that fails
+  `release.yml`) and lets only `v*` tags use them, without asking for approval (the maintainer
+  chose that; it is a GitHub setting, not in the repository). A build that fails
   after the push needs a new version (the commit is on main); a passing re-run of the failed
   jobs is fine for flaky ones. The assets are
   `AfterSight-<version>-macos-arm64.zip` (the app) and `aftersight-cli-<version>-macos-arm64.zip`

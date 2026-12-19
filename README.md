@@ -217,8 +217,8 @@ scripts/release.sh 0.8.0 --dry-run   # shows the notes, changes nothing
 scripts/release.sh 0.8.0             # tests, asks, then pushes the version commit and its tag
 ```
 
-GitHub Actions then tests, signs and notarizes the app (after approving the `release`
-environment) and leaves a draft release to publish.
+GitHub Actions then tests, signs and notarizes the app, builds the Linux and Windows downloads
+and leaves a draft release to publish.
 
 See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind it.
 

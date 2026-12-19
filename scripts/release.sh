@@ -77,5 +77,5 @@ git push --quiet --atomic origin main "$tag" ||
 repo="$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
 echo
 echo "Pushed $tag. The release is built at https://github.com/$repo/actions"
-echo "Approve the \"release\" environment there, then publish the draft:"
+echo "When it is done, publish the draft:"
 echo "  https://github.com/$repo/releases"
