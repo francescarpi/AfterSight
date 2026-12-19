@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-19
+
 - `aftersight tui` starts with the diff view (unified or side by side) and the reduced sidebar
   last chosen in the window, and the window with the ones last chosen in the terminal.
 - `aftersight mcp install` registers a clean path (`…/bin/aftersight`, not `…/bin//aftersight`)
