@@ -60,8 +60,14 @@ impl ReviewIn {
 /// The command the user runs to review `root` in the terminal: this same binary, so it works
 /// when `aftersight` is not on the PATH (as in the macOS bundle).
 pub fn tui_command(root: &Path) -> String {
-    let exe = crate::cli::own_path().ok().filter(|e| e.file_name().is_some_and(|n| n == "aftersight"));
-    format!("{} tui {}", program(exe, which("aftersight")), quote(&root.to_string_lossy()))
+    let file = binary_file();
+    let exe = crate::cli::own_path().ok().filter(|e| e.file_name().is_some_and(|n| *n == *file));
+    format!("{} tui {}", program(exe, which(&file)), quote(&root.to_string_lossy()))
+}
+
+/// The binary's file name: `aftersight`, or `aftersight.exe` on Windows.
+fn binary_file() -> String {
+    format!("aftersight{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// How to call `exe`: by name when it is the `aftersight` on the PATH (`found`), however
@@ -69,7 +75,11 @@ pub fn tui_command(root: &Path) -> String {
 fn program(exe: Option<PathBuf>, found: Option<PathBuf>) -> String {
     let same = |exe: &Path| exe.canonicalize().ok().is_some_and(|e| found.as_deref() == Some(e.as_path()));
     match exe {
-        Some(exe) if !same(&exe) => quote(&exe.to_string_lossy()),
+        // PowerShell runs a quoted path only after `&`.
+        Some(exe) if !same(&exe) => match quote(&exe.to_string_lossy()) {
+            quoted if cfg!(windows) && quoted.starts_with('"') => format!("& {quoted}"),
+            plain => plain,
+        },
         _ => "aftersight".to_owned(),
     }
 }
@@ -80,10 +90,14 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file()).and_then(|p| p.canonicalize().ok())
 }
 
-/// Quoted for a POSIX shell if it needs it.
+/// Quoted for the shell if it needs it: a POSIX shell, or on Windows PowerShell and `cmd`
+/// (double quotes, which a Windows path cannot contain).
 fn quote(s: &str) -> String {
-    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@".contains(c)) {
+    let plain = if cfg!(windows) { r"/\._-+:@~" } else { "/._-+:@" };
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || plain.contains(c)) {
         s.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{s}\"")
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
     }
@@ -95,14 +109,14 @@ mod tests {
     #[test]
     fn the_binary_on_the_path_is_called_by_its_name() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("aftersight");
+        let exe = dir.path().join(binary_file());
         std::fs::write(&exe, "").unwrap();
         let found = Some(exe.canonicalize().unwrap());
-        let reached = PathBuf::from(format!("{}//aftersight", dir.path().display()));
+        let reached = PathBuf::from(format!("{}//{}", dir.path().display(), binary_file()));
         assert_eq!(program(Some(reached), found.clone()), "aftersight");
-        let other = dir.path().join("elsewhere/aftersight");
+        let other = dir.path().join("elsewhere").join(binary_file());
         assert_eq!(program(Some(other.clone()), found), other.to_string_lossy());
-        assert_eq!(program(Some(exe), None), dir.path().join("aftersight").to_string_lossy());
+        assert_eq!(program(Some(exe), None), dir.path().join(binary_file()).to_string_lossy());
     }
 
     use super::*;
@@ -127,9 +141,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn quotes_for_the_shell() {
         assert_eq!(quote("/a/b-c.d"), "/a/b-c.d");
         assert_eq!(quote("/Applications/My App/it's"), r"'/Applications/My App/it'\''s'");
         assert!(tui_command(Path::new("/my repo")).ends_with(" tui '/my repo'"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn quotes_for_powershell() {
+        assert_eq!(quote(r"C:\Users\RUNNER~1\a-b.d"), r"C:\Users\RUNNER~1\a-b.d");
+        assert_eq!(quote(r"C:\Program Files\it's"), r#""C:\Program Files\it's""#);
+        assert_eq!(program(Some(r"C:\Program Files\aftersight.exe".into()), None), r#"& "C:\Program Files\aftersight.exe""#);
+        assert!(tui_command(Path::new(r"C:\my repo")).ends_with(r#" tui "C:\my repo""#));
     }
 }

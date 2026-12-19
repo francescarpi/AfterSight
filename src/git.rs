@@ -484,7 +484,8 @@ mod tests {
     fn repo_root_from_a_subfolder() {
         let repo = TempRepo::new();
         repo.write("deep/er/f.txt", "x\n");
-        assert_eq!(repo_root(&repo.path().join("deep/er")).unwrap(), repo.root());
+        // On Windows git writes `C:/…`, the same folder as the canonical `\\?\C:\…`.
+        assert_eq!(repo_root(&repo.path().join("deep/er")).unwrap().canonicalize().unwrap(), repo.root());
     }
 
     #[test]
