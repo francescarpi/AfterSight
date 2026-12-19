@@ -128,10 +128,9 @@ lines on the half you click. A click on a section or folder folds it in both ver
 
 ## Reviewing what a coding agent did
 
-<p align="center">
-  <a href="docs/explainer.mp4"><img src="docs/explainer.png" width="720" alt="Video: how a review with a coding agent works, in 77 seconds"></a>
-  <br><sub>How it works, in 77 seconds (click to play)</sub>
-</p>
+https://github.com/user-attachments/assets/3f7c2829-42b2-4e1d-8c8f-94c36254839e
+
+<p align="center"><sub>How it works, in 77 seconds</sub></p>
 
 Add AfterSight's MCP server to the agents you have installed (Claude Code, opencode, Codex
 CLI, Gemini CLI, GitHub Copilot CLI, Cursor). It asks which ones:
