@@ -22,6 +22,7 @@ pub const CUSTOM_TITLEBAR: bool = cfg!(target_os = "macos");
 /// Height of the top bar; the traffic lights are centered in it.
 pub const TOP_BAR_H: f32 = 52.0;
 /// Distance from the window's left edge to the close button.
+#[cfg(target_os = "macos")]
 pub const TRAFFIC_LIGHTS_LEFT: f32 = 20.0;
 
 pub fn show(app: &mut App, shared: &mut Shared, ui: &mut Ui) {

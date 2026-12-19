@@ -78,8 +78,9 @@ scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--nota
 | `scripts/bundle-macos.sh` | Builds the macOS `.app`: release binary, `.icns`, `Info.plist`, signature. |
 | `scripts/release.sh` | Starts a release on the maintainer's Mac: checks, version, tests, commit, tag, push. |
 | `scripts/package-macos.sh` | The release's two zips: app and binary signed, optionally notarized (API key or keychain profile). |
+| `scripts/package-linux.sh` | The release's Linux tarball for the machine it runs on (`x86_64` or `arm64`): binary and license. |
 | `scripts/release-notes.sh` | A section of `CHANGELOG.md`, as release notes. |
-| `.github/workflows/` | `ci.yml` (build with warnings as errors and test, on every push to main and pull request) and `release.yml` (on a `v*` tag: test, sign and notarize, draft release). |
+| `.github/workflows/` | `ci.yml` (build with warnings as errors and test on macOS and Linux x86_64 / ARM, on every push to main and pull request) and `release.yml` (on a `v*` tag: test, sign and notarize, draft release). |
 | `CHANGELOG.md` | What changed in each version; its *Unreleased* section becomes the next release notes. |
 | `assets/fonts/` | Inter and Fira Code (variable fonts) with their OFL licenses; embedded in the binary. |
 
@@ -384,6 +385,11 @@ scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--nota
   (the same binary by itself, signed with the app's identifier `dev.aftersight.app` and
   notarized, without a ticket inside: a bare binary cannot hold one). Only for Apple Silicon, for
   now (0.2.0 also had Intel, and its asset has no `-arm64`).
+- **Linux**: `aftersight-<version>-linux-x86_64.tar.gz` and `…-linux-arm64.tar.gz` (binary and
+  license), built and tested by the release workflow on native `ubuntu-22.04` / `ubuntu-22.04-arm`
+  runners (the oldest, for the glibc it needs), without the `release` environment: nothing to
+  sign. They do not update themselves (`update::Target` is macOS only). Code for macOS only
+  goes behind `cfg(target_os = "macos")`: CI builds Linux with warnings as errors.
 - **Updates** (`update.rs`): GitHub's latest release is read at start and every 24 h, and never
   installed without a click. Two clicks: one downloads and checks it, the other ("Close and
   install") installs it and restarts. What is updated is what runs (`update::Target`): the
@@ -412,4 +418,4 @@ scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--nota
 ## Pending / ideas
 - Watch the file system (`notify`) instead of polling.
 - Stage / unstage from the app.
-- Test on Windows and Linux (only tested on macOS so far).
+- Test on Windows (only macOS is used daily; Linux is built and tested in CI).

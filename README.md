@@ -58,15 +58,22 @@ what you see is exactly what `git diff` shows.
 
 ## Install
 
-Download it from the [latest release](https://github.com/francescarpi/aftersight/releases/latest)
-(macOS, Apple Silicon):
+Download it from the [latest release](https://github.com/francescarpi/aftersight/releases/latest).
+
+macOS (Apple Silicon):
 
 - `AfterSight-<version>-macos-arm64.zip`: the app. Move it to `/Applications`.
 - `aftersight-cli-<version>-macos-arm64.zip`: the same binary by itself, if you only want the
   terminal version. Unzip it somewhere on your `PATH`, such as `~/.local/bin`.
 
-Both need `git` on the `PATH`. Tested on macOS only so far; Windows and Linux should work but
-have not been tested yet.
+Linux (x86_64 or ARM):
+
+- `aftersight-<version>-linux-x86_64.tar.gz` or `aftersight-<version>-linux-arm64.tar.gz`: the
+  binary, window and terminal versions in one. Unpack it somewhere on your `PATH`, such as
+  `~/.local/bin`. It does not update itself: download the new version.
+
+All of them need `git` on the `PATH`. Mostly used on macOS so far; Windows has not been
+tested yet.
 
 ### From source
 
@@ -212,7 +219,7 @@ See [`AGENTS.md`](AGENTS.md) for the code layout and the design decisions behind
 
 - Watch the file system instead of polling.
 - Stage / unstage from the app.
-- Test on Windows and Linux.
+- Test on Windows, and use it more on Linux.
 
 ## License
 

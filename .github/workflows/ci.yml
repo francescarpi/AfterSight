@@ -14,8 +14,15 @@ concurrency:
 
 jobs:
   test:
-    name: Build and test (macOS)
-    runs-on: macos-latest
+    name: Build and test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, runner: macos-latest }
+          - { name: Linux x86_64, runner: ubuntu-22.04 }
+          - { name: Linux ARM, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
     env:
       RUSTFLAGS: -D warnings
     steps:
