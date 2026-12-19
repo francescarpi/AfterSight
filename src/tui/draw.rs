@@ -63,10 +63,12 @@ pub fn frame(tui: &mut Tui, f: &mut Frame) {
     if let Some((title, detail)) = bar {
         agent_bar(tui, f, agent, title, detail);
     }
-    let side_w = if tui.app.sidebar_open { (body.width / 4).clamp(24, 48).min(body.width / 2) } else { strip_width(tui) };
+    let side_w = if tui.app.sidebar_open { sidebar_width(tui, body.width) } else { strip_width(tui) };
     let [side, sep, main] =
         Layout::horizontal([Constraint::Length(side_w), Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-    let line: Vec<Line> = (0..sep.height).map(|_| Line::styled("│", fg(p.border))).collect();
+    tui.separator = sep;
+    let edge = if tui.resizing { p.accent } else { p.border };
+    let line: Vec<Line> = (0..sep.height).map(|_| Line::styled("│", fg(edge))).collect();
     f.render_widget(Paragraph::new(line), sep);
     if tui.app.sidebar_open {
         sidebar(tui, f, side);
@@ -231,6 +233,19 @@ fn file_row(tui: &Tui, file: &FileEntry, width: usize, indent: usize) -> Line<'s
 fn progress_text(tui: &Tui) -> String {
     let (done, total) = tui.app.review_progress();
     format!("{done}/{total}")
+}
+
+/// The narrowest the whole sidebar gets when dragging its edge; the widest is half the screen.
+pub const SIDEBAR_MIN: u16 = 20;
+
+/// Columns of the whole sidebar: the ones chosen by dragging its edge, within its limits, or
+/// else a quarter of the screen.
+fn sidebar_width(tui: &Tui, width: u16) -> u16 {
+    let max = (width / 2).max(SIDEBAR_MIN);
+    match tui.sidebar_width {
+        Some(chosen) => chosen.clamp(SIDEBAR_MIN, max),
+        None => (width / 4).clamp(24, 48).min(width / 2),
+    }
 }
 
 fn strip_width(tui: &Tui) -> u16 {
@@ -914,6 +929,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("Other", &[
         ("t", "theme"),
+        ("drag │", "resize the file list (the line beside it)"),
         ("U", "update AfterSight, when a new version is out"),
         ("Ctrl+R", "read the repository again"),
         ("?", "this help"),

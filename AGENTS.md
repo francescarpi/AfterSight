@@ -349,6 +349,10 @@ scripts/package-macos.sh 0.8.0   # the release's signed zips on this Mac (--nota
   folds it, with the same keys in `App::collapsed_dirs` (`TODO_KEY`, `DONE_KEY`).
 - **Theme** (`t`): a list where moving shows each theme at once (`theme::set_theme`,
   `bump_style`, `App::restyle`), `Enter` keeps it and `Esc` goes back.
+- **Sidebar width**: dragging the `│` beside the whole sidebar resizes it (`Tui::resizing`,
+  `draw::sidebar_width`), from `SIDEBAR_MIN` (20) to half the screen; until then it is a
+  quarter of the screen. The width is the terminal's own (`sidebar_width` in `tui.json`, saved
+  when the drag ends): columns are not the window's points. The reduced strip does not resize.
 - **Reduced sidebar** (`s`, `App::sidebar_open`): the progress and a mark per file in `n`/`p`
   order (status letter, tick once reviewed, amber dot if changed since); `/` expands it,
   because the filter is in the whole one, like `⌘P` in the window.

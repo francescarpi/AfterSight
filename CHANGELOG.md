@@ -8,6 +8,9 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- In `aftersight tui`, drag the line beside the file list to make the list wider or narrower,
+  like in the window. The width is kept for next time.
+
 ## 0.7.2 - 2026-12-19
 
 - Releases are now built, signed and notarized by GitHub Actions. Nothing changes in the app.

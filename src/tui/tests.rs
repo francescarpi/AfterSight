@@ -616,3 +616,39 @@ fn line_colors_fill_the_row() {
         }
     }
 }
+
+/// Dragging the line between the file list and the diff resizes the list, within its limits,
+/// and the width is kept for the next start.
+#[test]
+fn dragging_the_separator_resizes_the_sidebar() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::open(repo());
+    h.tui.prefs = Some(dir.path().to_owned());
+    let mouse = |h: &mut Harness, kind, column| {
+        h.tui.mouse(MouseEvent { kind, column, row: 10, modifiers: KeyModifiers::NONE });
+        h.frame();
+    };
+    let sep = h.tui.list_area.right();
+    let before = h.tui.list_area.width;
+    let selected = h.selected();
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), sep);
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), sep + 10);
+    assert_eq!(h.tui.list_area.width, before + 10);
+    assert_eq!(h.selected(), selected, "nor a click on a file, nor lines picked");
+    assert!(h.tui.anchor.is_none());
+
+    // Not narrower than the minimum, nor wider than half the screen.
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), 2);
+    assert_eq!(h.tui.list_area.width, super::draw::SIDEBAR_MIN);
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), 119);
+    assert_eq!(h.tui.list_area.width, 60);
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), 40);
+    mouse(&mut h, MouseEventKind::Up(MouseButton::Left), 40);
+    assert_eq!(h.tui.list_area.width, 40);
+    assert_eq!(super::load_settings(Some(dir.path())).sidebar_width, Some(40));
+
+    // After that, a drag over the diff picks lines again.
+    let x = h.tui.diff_area.x + 20;
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), x);
+    assert_eq!(h.tui.list_area.width, 40);
+}

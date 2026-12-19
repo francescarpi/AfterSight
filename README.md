@@ -124,7 +124,8 @@ On Windows and Linux, `⌘` is `Ctrl`.
 | Every key | — | `?` |
 
 In the terminal, the mouse also scrolls the diff and picks files; side by side, a drag picks
-lines on the half you click. A click on a section or folder folds it in both versions.
+lines on the half you click. A click on a section or folder folds it in both versions, and
+dragging the line beside the file list resizes it in both.
 
 ## Reviewing what a coding agent did
 

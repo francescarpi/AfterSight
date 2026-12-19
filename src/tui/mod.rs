@@ -80,6 +80,12 @@ pub struct Tui {
     filtering: bool,
     /// Side by side: lines are picked on the old (left) side, chosen by clicking that half.
     left: bool,
+    /// Columns of the whole sidebar chosen by dragging its edge; `None` until then (automatic).
+    sidebar_width: Option<u16>,
+    /// Where the last frame drew the line between the sidebar and the diff, and whether it is
+    /// being dragged.
+    separator: Rect,
+    resizing: bool,
     /// The key help (`?`) is open, scrolled this far.
     help: Option<usize>,
     /// The theme list (`t`) is open.
@@ -118,6 +124,9 @@ impl Tui {
             list: None,
             filtering: false,
             left: false,
+            sidebar_width: None,
+            separator: Rect::default(),
+            resizing: false,
             help: None,
             themes: None,
             prefs: None,
@@ -431,6 +440,25 @@ impl Tui {
             return;
         }
         let at = Position::new(m.column, m.row);
+        // The edge of the whole sidebar: dragging it resizes the sidebar.
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) if self.app.sidebar_open && self.separator.contains(at) => {
+                self.resizing = true;
+                return;
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.resizing => {
+                self.sidebar_width = Some(m.column.saturating_sub(self.list_area.x));
+                return;
+            }
+            MouseEventKind::Up(_) if self.resizing => {
+                self.resizing = false;
+                if let Some(width) = self.sidebar_width {
+                    self.save_pref("sidebar_width", &width.to_string());
+                }
+                return;
+            }
+            _ => {}
+        }
         let over_diff = self.diff_area.contains(at);
         let diff_row = || self.app.scroll.offset as usize + (m.row - self.diff_area.y) as usize;
         match m.kind {
@@ -585,6 +613,8 @@ fn read_prefs(dir: Option<&Path>) -> serde_json::Value {
 struct Start {
     view: ViewMode,
     sidebar_open: bool,
+    /// The terminal's own: the columns of the whole sidebar, if they were chosen.
+    sidebar_width: Option<u16>,
     /// The app's setting: look for new versions by itself.
     check_updates: bool,
 }
@@ -604,6 +634,7 @@ fn load_settings(dir: Option<&Path>) -> Start {
     Start {
         view: pick("view").iter().find_map(|v| ViewMode::from_key(v)).unwrap_or(ViewMode::Unified),
         sidebar_open: pick("sidebar_open").first().is_none_or(|v| v != "false"),
+        sidebar_width: own.get("sidebar_width").and_then(|v| v.as_str()?.parse().ok()),
         check_updates: pick("check_updates").first().is_none_or(|v| v != "false"),
     }
 }
@@ -624,6 +655,7 @@ pub fn run(path: &Path) -> Result<(), String> {
     let wake = tx.clone();
     tui.updates = Updates::with(Target::of_this(), Arc::new(move || drop(wake.send(Msg::Wake))));
     tui.check_updates = start.check_updates;
+    tui.sidebar_width = start.sidebar_width;
     if std::env::var(UPDATED_FROM).is_ok_and(|v| v != update::CURRENT) {
         tui.updates.state = State::Updated;
     }
