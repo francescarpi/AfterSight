@@ -16,6 +16,7 @@ mod mcp;
 mod review;
 mod review_in;
 mod settings;
+mod shared;
 mod shell;
 #[cfg(test)]
 mod testutil;

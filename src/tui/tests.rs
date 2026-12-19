@@ -523,15 +523,27 @@ fn the_view_is_kept_for_the_next_start() {
     assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Unified);
     h.press(KeyCode::Char('v'));
     assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Split);
+    assert_eq!(crate::shared::get(dir.path(), crate::shared::VIEW).as_deref(), Some("split"), "for the window too");
     h.press(KeyCode::Char('v'));
     assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Unified);
+}
 
-    // The theme kept next to it stays; and without a choice of its own, the app's view counts.
-    std::fs::write(dir.path().join(super::PREFS_FILE), r#"{"theme":"nord"}"#).unwrap();
+#[test]
+fn the_view_and_sidebar_chosen_in_the_window_are_used() {
+    let dir = tempfile::tempdir().unwrap();
+    // Kept by older versions: the terminal's own over the app's.
+    std::fs::write(dir.path().join(super::PREFS_FILE), r#"{"theme":"nord","sidebar_open":"false"}"#).unwrap();
     std::fs::write(dir.path().join("app.ron"), r#"{"view":"split","theme":"dracula"}"#).unwrap();
     let before = crate::theme::pal().id;
-    assert_eq!(super::load_settings(Some(dir.path())).view, ViewMode::Split);
-    assert_eq!(crate::theme::pal().id, "nord");
+    let start = super::load_settings(Some(dir.path()));
+    assert_eq!((start.view, start.sidebar_open), (ViewMode::Split, false));
+    assert_eq!(crate::theme::pal().id, "nord", "the terminal keeps its own theme");
+    crate::theme::set_theme(before);
+
+    // What the window saved last counts over both.
+    crate::shared::set(dir.path(), &[("view", "unified"), ("sidebar_open", "true")]).unwrap();
+    let start = super::load_settings(Some(dir.path()));
+    assert_eq!((start.view, start.sidebar_open), (ViewMode::Unified, true));
     crate::theme::set_theme(before);
 }
 

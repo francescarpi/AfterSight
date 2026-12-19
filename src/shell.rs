@@ -12,6 +12,7 @@ use crate::fonts::Fonts;
 use crate::git;
 use crate::ipc::{self, Message};
 use crate::settings::Settings;
+use crate::shared;
 use crate::theme;
 use crate::ui;
 use crate::update::{self, State, Updates};
@@ -62,6 +63,16 @@ struct Window {
     builder: ViewportBuilder,
     /// Title last sent to the OS (it names the window in the Window menu and Mission Control).
     title: String,
+    /// Its view and sidebar when they were last saved for `aftersight tui` (or at the start):
+    /// a change is saved once, when it is made.
+    shared: (ViewMode, bool),
+}
+
+impl Window {
+    fn new(id: ViewportId, app: App, builder: ViewportBuilder, title: String) -> Self {
+        let shared = (app.view, app.sidebar_open);
+        Window { id, app, builder, title, shared }
+    }
 }
 
 pub struct Shell {
@@ -86,8 +97,11 @@ impl Shell {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
         let ctx = &cc.egui_ctx;
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
-        let view = get(VIEW_KEY).and_then(|v| ViewMode::from_key(&v)).unwrap_or(ViewMode::Unified);
-        let sidebar_open = get(SIDEBAR_KEY).is_none_or(|v| v != "false");
+        // Shared with `aftersight tui`, which may have changed them since; else our own.
+        let dir = eframe::storage_dir("aftersight");
+        let either = |key: &str| dir.as_deref().and_then(|d| shared::get(d, key)).or_else(|| get(key));
+        let view = either(shared::VIEW).and_then(|v| ViewMode::from_key(&v)).unwrap_or(ViewMode::Unified);
+        let sidebar_open = either(shared::SIDEBAR_OPEN).is_none_or(|v| v != "false");
         let last_repo = get(LAST_REPO_KEY).map(PathBuf::from);
         let mut recent: Vec<PathBuf> =
             get(RECENT_KEY).map(|s| lines(&s)).unwrap_or_default();
@@ -121,7 +135,7 @@ impl Shell {
         });
 
         let mut shell = Shell {
-            windows: vec![Window { id: ViewportId::ROOT, app: main, builder: viewport_builder(), title: String::new() }],
+            windows: vec![Window::new(ViewportId::ROOT, main, viewport_builder(), String::new())],
             shared: Shared { settings: Settings::load(cc.storage), fonts: Fonts::new(ctx), updates: Updates::new(ctx) },
             applied: None,
             recent,
@@ -183,8 +197,17 @@ impl Shell {
         }
         let id = ViewportId::from_hash_of(("repo-window", self.next_id));
         self.next_id += 1;
-        self.windows.push(Window { id, app, builder, title });
+        self.windows.push(Window::new(id, app, builder, title));
         self.focused = id;
+    }
+
+    /// Save for `aftersight tui` a view or sidebar just changed in a window.
+    fn share_choices(&mut self) {
+        let Some(w) = self.windows.iter_mut().find(|w| (w.app.view, w.app.sidebar_open) != w.shared) else { return };
+        w.shared = (w.app.view, w.app.sidebar_open);
+        let Some(dir) = eframe::storage_dir("aftersight") else { return };
+        let sidebar_open = w.shared.1.to_string();
+        let _ = shared::set(&dir, &[(shared::VIEW, w.shared.0.key()), (shared::SIDEBAR_OPEN, &sidebar_open)]);
     }
 
     /// Requests from other launches and from agents.
@@ -311,6 +334,7 @@ impl Shell {
         }
         let main = &mut self.windows[0];
         main.app = next.app;
+        main.shared = next.shared;
         main.title.clear();
         self.focused = ViewportId::ROOT;
     }
@@ -389,6 +413,8 @@ impl eframe::App for Shell {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
             self.close_main_window(&ctx);
         }
+
+        self.share_choices();
 
         // Repositories opened this frame: the recent list, and folders for new windows.
         for i in 0..self.windows.len() {

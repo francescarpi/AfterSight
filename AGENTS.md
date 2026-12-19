@@ -51,6 +51,7 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 | `src/handoff.rs` | The conversation with a waiting agent: request, comments, outcome, the wait loop. Has tests. |
 | `src/ipc.rs` | Local socket to the running app ("show this repository"). Has tests. |
 | `src/mcp.rs` | MCP server over stdio (`aftersight mcp`). Has tests. |
+| `src/shared.rs` | The diff view and the reduced sidebar, shared by the window and the terminal at start. Has tests. |
 | `src/review_in.rs` | Where agents' review requests go (window or terminal): the user's choice, in its own file. Has tests. |
 | `src/agents.rs` | `aftersight mcp install`: adds that server to the installed agents. Has tests. |
 | `src/shell.rs` | The windows (one per repository), what they share (settings, fonts), recent repositories, persistence. |
@@ -149,9 +150,15 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - If the selected file disappears, the first visible one gets selected.
 - **Settings kept between runs** use eframe's `persistence` feature (`App::save` in `app.rs`,
   stored in eframe's `app.ron`: `~/Library/Application Support/aftersight/` on macOS). For now:
-  the diff view mode (unified / side by side), whether the sidebar is reduced, the last repository (the focused window's),
+  the diff view mode and whether the sidebar is reduced (also shared, below), the last repository (the focused window's),
   the recent repositories (`recent_repos`) and the settings below. eframe also restores the
   window size and position.
+- **The diff view and the reduced sidebar are shared with `aftersight tui`**, at start only (no
+  live sync): `shared.rs`, the file `shared.json` next to eframe's storage (not in `app.ron`,
+  which the app writes whole). Both read it when they start and write it when the choice is
+  made (the window: `Shell::share_choices`, after each frame, comparing each window's with
+  `Window::shared`), never otherwise. Before it exists, the values kept by older versions
+  (`app.ron`, `tui.json`) are used.
 - Shortcuts: `⌘R` refresh, `⌘O` open, `⌘P` filter, `⌘,` settings, `n/p` (or `Ctrl+N/P`) file, `j/k` (or
   up/down arrows) and `h/l` (or left/right arrows) scroll, `r` reviewed, `⌘S` reduce or expand the sidebar, `c` comment on the file, `Shift+C` on the whole change, `v` toggle view, `Esc` leaves the filter. On Windows/Linux `⌘` is `Ctrl`;
   `Ctrl+N/P` is the real Control key on every platform.
@@ -340,8 +347,8 @@ scripts/release.sh 0.2.0     # publishes a version (--dry-run to try it)
 - **Reduced sidebar** (`s`, `App::sidebar_open`): the progress and a mark per file in `n`/`p`
   order (status letter, tick once reviewed, amber dot if changed since); `/` expands it,
   because the filter is in the whole one, like `⌘P` in the window.
-- **The terminal's own choices** (theme, view, sidebar) are saved in `tui.json` next to eframe's
-  storage, as they are made; without one, the app's is used (read from `app.ron`). Kept apart
+- **The terminal's own choice** of theme is saved in `tui.json` next to eframe's
+  storage, as it is made; without one, the app's is used (read from `app.ron`). Kept apart
   because a terminal has its own background, and because the app owns `app.ron`.
 - **Help** (`?`): the `HELP` table in `draw.rs`. Add a key there when adding one.
 - **Filter**: `/` types into `App::filter` (the sidebar's third header row); `↑`/`↓` move

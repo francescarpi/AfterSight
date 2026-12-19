@@ -45,7 +45,8 @@ what you see is exactly what `git diff` shows.
   stored inside `.git`, so your working tree stays clean.
 - **Works with coding agents**: an agent asks for a review, gets your comments, and only
   suggests a commit once everything is reviewed ([see below](#reviewing-what-a-coding-agent-did)).
-- **Window and terminal share everything**: marks, comments and agent reviews.
+- **Window and terminal share everything**: marks, comments, agent reviews, and the
+  view and sidebar you last chose.
 - **One window per repository**, with *Open Recent*; the last repository opens again on start.
 - **Auto-refresh** every 2 seconds in the background, keeping your scroll position.
 - **Fast**: git and highlighting run on background threads, and diffs are cached and prefetched.

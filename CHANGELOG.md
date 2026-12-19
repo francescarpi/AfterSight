@@ -8,6 +8,9 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- `aftersight tui` starts with the diff view (unified or side by side) and the reduced sidebar
+  last chosen in the window, and the window with the ones last chosen in the terminal.
+
 ## 0.6.0 - 2026-12-18
 
 - `aftersight tui` reviews in the terminal: the changed files, their diffs with the app's theme

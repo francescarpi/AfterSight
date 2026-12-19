@@ -24,6 +24,7 @@ use crate::app::{App, ViewMode};
 use crate::diff::{EXPAND_STEP, Expand, LineKind, Row};
 use crate::git::Scope;
 use crate::handoff::Comment;
+use crate::shared;
 use crate::theme;
 use crate::update::{self, State, Target, Updates};
 use crate::worker::DiffKey;
@@ -203,7 +204,7 @@ impl Tui {
                     ViewMode::Unified => ViewMode::Split,
                     ViewMode::Split => ViewMode::Unified,
                 };
-                self.save_pref("view", self.app.view.key());
+                self.share(shared::VIEW, self.app.view.key());
                 self.keep_cursor_on_its_line();
             }
             KeyCode::Char('e') => self.expand(false),
@@ -368,7 +369,15 @@ impl Tui {
     fn set_sidebar(&mut self, open: bool) {
         self.app.sidebar_open = open;
         self.list_offset = 0;
-        self.save_pref("sidebar_open", if open { "true" } else { "false" });
+        self.share(shared::SIDEBAR_OPEN, if open { "true" } else { "false" });
+    }
+
+    /// Keep a choice shared with the window (`shared.rs`) for the next start of either.
+    fn share(&mut self, key: &str, value: &str) {
+        let Some(dir) = &self.prefs else { return };
+        if let Err(e) = shared::set(dir, &[(key, value)]) {
+            self.app.error = Some(format!("could not save {}: {e}", dir.join(shared::FILE).display()));
+        }
     }
 
     /// Keep one of the terminal's own choices for the next start.
@@ -559,7 +568,7 @@ fn next_scope(scope: Scope, dir: isize) -> Scope {
     ALL[(i + dir).rem_euclid(ALL.len() as isize) as usize]
 }
 
-/// The terminal's own choices (theme, view), next to eframe's storage: a JSON map of strings.
+/// The terminal's own choices (the theme), next to eframe's storage: a JSON map of strings.
 const PREFS_FILE: &str = "tui.json";
 
 fn read_json(file: PathBuf) -> serde_json::Value {
@@ -580,13 +589,15 @@ struct Start {
     check_updates: bool,
 }
 
-/// The theme, the diff view and the sidebar: the terminal's own choice of each, or else the
-/// app's. The app's are read from eframe's storage (also a JSON map of strings), never written
-/// there: the app writes that file whole.
+/// The theme: the terminal's own choice, or else the app's. The diff view and the sidebar: the
+/// ones shared with the window (`shared.rs`), or else, as kept by older versions, the
+/// terminal's or the app's. The app's are read from eframe's storage (also a JSON map of
+/// strings), never written there: the app writes that file whole.
 fn load_settings(dir: Option<&Path>) -> Start {
     let app = dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join("app.ron")));
+    let shared = dir.map_or_else(|| serde_json::json!({}), |dir| read_json(dir.join(shared::FILE)));
     let own = read_prefs(dir);
-    let pick = |key: &str| [&own, &app].into_iter().filter_map(|v| v.get(key)?.as_str()).map(str::to_owned).collect::<Vec<_>>();
+    let pick = |key: &str| [&shared, &own, &app].into_iter().filter_map(|v| v.get(key)?.as_str()).map(str::to_owned).collect::<Vec<_>>();
     if let Some(id) = pick("theme").iter().find(|id| theme::PALETTES.iter().any(|p| p.id == id.as_str())) {
         theme::set_theme(id);
     }
