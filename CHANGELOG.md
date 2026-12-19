@@ -8,6 +8,8 @@ turns that section into the next version and its release notes.
 
 ## Unreleased
 
+- Releases are now built, signed and notarized by GitHub Actions. Nothing changes in the app.
+
 ## 0.7.1 - 2026-12-19
 
 - `aftersight version` says which version is installed, like `aftersight --version`.
